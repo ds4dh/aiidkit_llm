@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Select the best validation fine-tuning seed for a split and link it as canonical `finetuning/`.
+"""Select the best validation-set model across repeated training runs and link it as canonical `finetuning/`.
 
 Inspects `validation_results.json` (or `test_results.json` fallback) across
 `results/transformer/<split>/<run_id>/finetuning_seeds/seed_<seed>/<task>/hrz(...)`,
-selects the seed maximizing `validation_all_early_stopping_metric`, writes
-`finetuning_seeds/best_seed.json`, and links that winning seed into
+selects the model maximizing `validation_all_early_stopping_metric`, writes
+`finetuning_seeds/best_model_<task>.json`, and links that checkpoint into
 `results/transformer/<split>/<run_id>/finetuning/<task>` so downstream
-interpretability & stratification analyses automatically use the best run.
+interpretability, stratification, and web-tool deployment use the selected model.
 """
 from __future__ import annotations
 
