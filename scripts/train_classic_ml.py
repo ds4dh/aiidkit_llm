@@ -53,11 +53,15 @@ _FEATURE_TYPES_CACHE: dict[tuple[str, tuple[str, ...]], tuple[list[int], list[in
 def parse_args():
     parser = argparse.ArgumentParser(description="Train baseline ML models.")
     parser.add_argument("--config", "-c", type=str, default="configs/discriminative_classic_ml.yaml")
+    parser.add_argument("--split", "--data-split-type", dest="split", type=str, default=None,
+                        help="Override data_split_type (e.g. random_split, temporal_split, center_split).")
     parser.add_argument("--fixed_hp", "-f", action="store_true", help="Skip Optuna hyperparameter search.")
     parser.add_argument("--overrides", "-o", action="append", default=[], help="Overrides config (JSON string or key=value).")
     parser.add_argument("--tasks", "-t", nargs="+", default=[], help="Comma- or space-separated prediction_tasks keys to run.")
     parser.add_argument("--models", "-m", nargs="+", default=[], help="Comma- or space-separated model_types to run.")
-    parser.add_argument("--seeds", type=int, nargs="+", default=[], help="Optional list of random seeds for multi-run training (writes into output_dir/seeds/seed_<seed>/).")
+    parser.add_argument("--n-repeats", "--n_repeats", dest="n_repeats", type=int, default=1,
+                        help="Number of repeated runs across consecutive seeds (default: 1). When >1, saves runs into output_dir/seeds/seed_<seed>/.")
+    parser.add_argument("--seeds", type=int, nargs="+", default=[], help="Optional explicit list of random seeds (overrides --n-repeats).")
     parser.add_argument("--reuse-best-params", action="store_true", help="Load best_params.json from output_dir instead of running Optuna (ideal for multi-seed runs).")
     return parser.parse_args()
 
@@ -74,6 +78,8 @@ def main():
     args = parse_args()
     with open(args.config, 'r') as f:
         cfg = yaml.safe_load(f)
+    if args.split:
+        cfg["data_split_type"] = args.split
     cfg = apply_config_overrides(cfg, args.overrides)
     if args.tasks:
         wanted = [t.strip() for arg in (args.tasks if isinstance(args.tasks, list) else [args.tasks]) for t in arg.split(",") if t.strip()]
@@ -126,20 +132,54 @@ def main():
                         t_str = str(train_fups_list)
                     print(f"\nProcessing task: {task_key} | Model: {model_type}")
                     print(f"Horizon: {horizon}d | Train FUPs: {t_str}")
-                    train_model_run(
-                        cfg=cfg, data_root=data_root,
-                        task_key=task_key,
-                        train_fups=train_fups_list,
-                        valid_fups=valid_fups_list,
-                        test_fups=train_fups_list,  # same fups as for training set!
-                        horizon=horizon,
-                        train_data_augment=train_data_augment,
-                        use_optuna=(not args.fixed_hp) and (not args.reuse_best_params),
-                        model_type=model_type,
-                        model_config=model_config,
-                        seeds=args.seeds,
-                        reuse_best_params=args.reuse_best_params,
+                    eff_seeds = list(args.seeds) if args.seeds else (
+                        [1234 + i for i in range(int(args.n_repeats))] if int(args.n_repeats) > 1 else []
                     )
+                    if eff_seeds and (not args.fixed_hp) and (not args.reuse_best_params):
+                        # Run Optuna once into canonical output_dir, then run repeated seeds reusing best_params.json
+                        train_model_run(
+                            cfg=cfg, data_root=data_root,
+                            task_key=task_key,
+                            train_fups=train_fups_list,
+                            valid_fups=valid_fups_list,
+                            test_fups=train_fups_list,
+                            horizon=horizon,
+                            train_data_augment=train_data_augment,
+                            use_optuna=True,
+                            model_type=model_type,
+                            model_config=model_config,
+                            seeds=[],
+                            reuse_best_params=False,
+                        )
+                        train_model_run(
+                            cfg=cfg, data_root=data_root,
+                            task_key=task_key,
+                            train_fups=train_fups_list,
+                            valid_fups=valid_fups_list,
+                            test_fups=train_fups_list,
+                            horizon=horizon,
+                            train_data_augment=train_data_augment,
+                            use_optuna=False,
+                            model_type=model_type,
+                            model_config=model_config,
+                            seeds=eff_seeds,
+                            reuse_best_params=True,
+                        )
+                    else:
+                        train_model_run(
+                            cfg=cfg, data_root=data_root,
+                            task_key=task_key,
+                            train_fups=train_fups_list,
+                            valid_fups=valid_fups_list,
+                            test_fups=train_fups_list,  # same fups as for training set!
+                            horizon=horizon,
+                            train_data_augment=train_data_augment,
+                            use_optuna=(not args.fixed_hp) and (not args.reuse_best_params),
+                            model_type=model_type,
+                            model_config=model_config,
+                            seeds=eff_seeds,
+                            reuse_best_params=args.reuse_best_params,
+                        )
 
             # Plotting results
             print(f"\nGenerating plots for task: {task_key}...")

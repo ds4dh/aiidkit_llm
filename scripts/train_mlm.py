@@ -30,6 +30,8 @@ class GuardedMLMTrainer(GradientClippingGuard, Trainer):
 def parse_args():
     parser = argparse.ArgumentParser(description="Pre-train patient sequence model via Masked Language Modeling.")
     parser.add_argument("--config", "-c", type=str, default="configs/discriminative_training.yaml")
+    parser.add_argument("--split", "--data-split-type", dest="split", type=str, default=None,
+                        help="Override data_split_type (e.g. random_split, temporal_split, center_split).")
     parser.add_argument("--silent", "-s", action="store_true", help="Disable wandb logging.")
     parser.add_argument("--overrides", "-o", action="append", default=[], help="Overrides config (JSON string or key=value).")
     return parser.parse_args()
@@ -42,6 +44,8 @@ def main():
     cli_args = parse_args()
     with open(cli_args.config, 'r') as f:
         cfg = yaml.safe_load(f)
+    if cli_args.split:
+        cfg["data_split_type"] = cli_args.split
     cfg = apply_config_overrides(cfg, cli_args.overrides)
 
     # Load whole patient dataset (all sequences) for masked language modelling

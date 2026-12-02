@@ -42,6 +42,11 @@ from scripts.script_utils import (
 def parse_args():
     parser = argparse.ArgumentParser(description="Fine-tune a model to predict future infections.")
     parser.add_argument("--config", "-c", type=str, default="configs/discriminative_training.yaml")
+    parser.add_argument("--split", "--data-split-type", dest="split", type=str, default=None,
+                        help="Override data_split_type (e.g. random_split, temporal_split, center_split).")
+    parser.add_argument("--n-repeats", "--n_repeats", dest="n_repeats", type=int, default=1,
+                        help="Number of repeated fine-tuning runs across consecutive seeds (default: 1). "
+                             "When >1, saves runs into finetuning_seeds/seed_<seed>/ and automatically links the best validation model into finetuning/.")
     parser.add_argument("--reset_weights", "-r", action="store_true", help="Whether to reset model weights before fine-tuning.")
     parser.add_argument("--plot_only", "-p", action="store_true", help="Skip run and goes directly to the plot.")
     parser.add_argument("--skip-test", "--skip_test", dest="skip_test", action="store_true",
@@ -64,9 +69,41 @@ def main():
     """
     cli_args = parse_args()
     with open(cli_args.config, 'r') as f:
-        cfg = yaml.safe_load(f)
-    cfg = load_optuna_json_overrides(cfg, cli_args.optuna_json)
-    cfg = apply_config_overrides(cfg, cli_args.overrides)
+        base_cfg = yaml.safe_load(f)
+    if cli_args.split:
+        base_cfg["data_split_type"] = cli_args.split
+    base_cfg = load_optuna_json_overrides(base_cfg, cli_args.optuna_json)
+    base_cfg = apply_config_overrides(base_cfg, cli_args.overrides)
+
+    n_repeats = max(1, int(cli_args.n_repeats))
+    if n_repeats == 1:
+        _run_finetune_once(base_cfg, cli_args)
+        return
+
+    import copy, subprocess
+    base_seed = int(base_cfg.get("finetuner", {}).get("seed", 1234))
+    seeds = [base_seed + i for i in range(n_repeats)]
+    run_root = None
+    ran_tasks = []
+    for seed in seeds:
+        print(f"\n==================== Repeat seed={seed} ({seeds.index(seed) + 1}/{n_repeats}) ====================")
+        cfg_s = copy.deepcopy(base_cfg)
+        cfg_s.setdefault("finetuner", {})["seed"] = seed
+        cfg_s["finetuner"]["ft_subdir"] = f"finetuning_seeds/seed_{seed}"
+        run_root, ran_tasks = _run_finetune_once(cfg_s, cli_args)
+
+    if run_root is not None and ran_tasks and not cli_args.plot_only and not cli_args.skip_test:
+        sel_script = Path(__file__).resolve().parent / "select_best_model.py"
+        for task_key in ran_tasks:
+            subprocess.run(
+                [sys.executable, str(sel_script), "--run-root", str(run_root), "--task", str(task_key),
+                 "--seeds", *[str(s) for s in seeds]],
+                check=True,
+            )
+
+
+def _run_finetune_once(cfg: dict, cli_args):
+    """Execute one fine-tuning pass over all selected prediction_tasks."""
 
     # Optional run filter: run only a subset of the prediction_tasks entries
     # defined in the config (e.g. --tasks infection_grp_cmv or
@@ -192,6 +229,7 @@ def main():
             finetuning_dir=finetuning_dir,
             train_data_augment=train_data_augment,
         )
+    return result_dir / finetune_run_id, list(cfg["prediction_tasks"])
 
 
 def finetune_discriminative_model(

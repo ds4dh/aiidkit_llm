@@ -26,6 +26,12 @@ aiidkit/
 
 ## Modeling and evaluation
 
+All training and evaluation scripts share the same core CLI flags:
+- `-c / --config`: path to the YAML config
+- `--split`: data split strategy (`random_split`, `temporal_split`, or `center_split`)
+- `--tasks`: outcome task(s) to train or evaluate
+- `--n-repeats N`: number of repeated training runs (`1` = single run with bootstrap confidence intervals; `> 1`, e.g. `5`, runs `N` seeds for multi-run 95% t-confidence intervals and paired t-tests)
+
 ### 1. Setup and data placement
 
 Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/):
@@ -40,74 +46,63 @@ Set `data_dir` in the YAML files under `configs/` to your preprocessed sequence 
 
 ### 2. Training sequence models
 
-The YAML configs ship with default hyperparameters previously selected via Optuna, so you can run pre-training and fine-tuning directly:
+The YAML configs include default hyperparameters previously selected via Optuna, so you can run pre-training and fine-tuning directly. When `--n-repeats > 1` is passed, the script runs all repeats and automatically links the highest validation-set checkpoint for downstream single-model analyses and web deployment:
 
 ```bash
 # 1. Self-supervised pre-training
 .venv/bin/python scripts/train_mlm.py \
   -c configs/discriminative_training_compact.yaml \
-  -o '{"data_split_type":"temporal_split"}'
+  --split temporal_split
 
-# 2. Multi-task fine-tuning
+# 2. Multi-task fine-tuning (pass --n-repeats 5 for multi-run CIs, or omit for a single run)
 .venv/bin/python scripts/train_classification.py \
   -c configs/discriminative_training_compact.yaml \
+  --split temporal_split \
   --tasks multitask_infections \
-  -o '{"data_split_type":"temporal_split"}'
+  --n-repeats 5
 ```
 
-*Optional hyperparameter tuning*: run `scripts/train_optuna_pretrain.py` and `scripts/train_optuna.py` before step 2 if you want to re-optimize hyperparameters on a new dataset or split.
+*Optional hyperparameter tuning*: run `scripts/train_optuna_pretrain.py` and `scripts/train_optuna.py` before step 2 to re-optimize hyperparameters on a new dataset or split.
 
 ### 3. Training tabular machine learning baselines
 
-Trains Logistic Regression, Random Forest, and XGBoost baselines on the same splits and labels. By default this runs Optuna hyperparameter search per task and horizon (pass `--fixed_hp` to use the fixed defaults in the config instead):
+Trains Logistic Regression, Random Forest, and XGBoost baselines on the same splits and labels. By default this runs Optuna hyperparameter search once per task and horizon (pass `--fixed_hp` to skip Optuna and use config defaults instead), then fits `--n-repeats` runs:
 
 ```bash
 .venv/bin/python scripts/train_classic_ml.py \
   -c configs/discriminative_classic_ml.yaml \
+  --split temporal_split \
   --tasks infection_bacteria \
   --models logistic_regression random_forest xgboost \
-  -o '{"data_split_type":"temporal_split"}'
+  --n-repeats 5
 ```
 
-### 4. Repeated runs for confidence intervals (optional)
-
-For multi-run confidence intervals and paired significance tests instead of single-run bootstrapping, repeat training across multiple random seeds (for example, 5 runs):
-- **Sequence models**: run `train_classification.py` once per seed with `-o '{"finetuner":{"seed":<seed>,"ft_subdir":"finetuning_seeds/seed_<seed>"}}'`.
-- **Tabular baselines**: pass `--reuse-best-params --seeds 1234 1235 1236 1237 1238` to `train_classic_ml.py`.
-
-When repeated sequence-model runs are used, run `select_best_model.py` once to link the highest validation-set checkpoint into the canonical `finetuning/` directory for single-model downstream analyses (interpretability, stratification, and web-tool export). This step is not needed after a single fine-tuning run:
-
-```bash
-.venv/bin/python scripts/select_best_model.py \
-  --run-root results/transformer/temporal_split/<run_id> \
-  --task multitask_infections \
-  --seeds 1234 1235 1236 1237 1238
-```
-
-### 5. Evaluation and downstream analysis
+### 4. Evaluation and downstream analysis
 
 Run the analysis scripts in order after training completes:
 
 ```bash
-# 1. Head-to-head statistical comparison (pass --seeds for multi-run CIs and paired t-tests, or omit for bootstrap CIs)
+# 1. Head-to-head statistical comparison
+#    --n-repeats 5: computes 95% t-CIs and paired t-tests across the 5 runs
+#    (omit --n-repeats, or if any model only has 1 run, falls back to patient-cluster bootstrapping)
 .venv/bin/python scripts/analysis_comparison.py \
   --splits random_split temporal_split center_split \
   --tasks infection_bacteria \
   --proposed-model teav_tf \
   --contender-models logistic_regression random_forest xgboost \
-  --seeds 1234 1235 1236 1237 1238
+  --n-repeats 5
 
 # 2. Feature attribution (Integrated Gradients on the selected model)
 .venv/bin/python scripts/analysis_interpretability.py \
   -c configs/discriminative_training_compact.yaml \
-  --data-split-type temporal_split \
+  --split temporal_split \
   --proposed-model teav_tf
 
 # 3. Subgroup stratification and cohort clustering (on the selected model)
 .venv/bin/python scripts/analysis_stratification.py \
   -c configs/discriminative_training_compact.yaml \
-  --data-split-type temporal_split \
+  --split temporal_split \
   --proposed-model teav_tf
 ```
 
-For HPC execution, `scripts/train_all.sh` and `scripts/submit_*.sh` orchestrate these stages as chained Slurm jobs.
+For HPC execution, `scripts/train_all.sh` and `scripts/submit_*.sh` orchestrate these stages as parallel Slurm job arrays (calling `scripts/select_best_model.py` after parallel array repeats to link the highest validation-set checkpoint).

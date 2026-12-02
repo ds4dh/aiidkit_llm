@@ -47,7 +47,7 @@ from scripts.script_utils import (
 
 parser = argparse.ArgumentParser(description="Run patient stratification and survival analysis.")
 parser.add_argument("--results-dir", type=Path, default=Path("results"), help="Base directory for results")
-parser.add_argument("--data-split-type", "--data_split_type", type=str, default="random_split", help="Data split strategy")
+parser.add_argument("--split", "--data-split-type", "--data_split_type", dest="data_split_type", type=str, default="random_split", help="Data split strategy (e.g., random_split, temporal_split, center_split)")
 parser.add_argument("--data-dir", "--data_dir", type=Path, default=Path(os.environ.get("TEAV_DATA_DIR", "/home/shares/ds4dh/aiidkit_project/data_new/processed/v3.9/teav")), help="Path to tEAV dataset directory")
 parser.add_argument("--proposed-model", "--proposed_model", type=str, default="tf_raw_mt",
                     help="Model analyzed by this script (tf_raw_mt, tf_raw_st, tf_bin_mt, tf_bin_st).")
