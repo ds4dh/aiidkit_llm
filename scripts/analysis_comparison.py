@@ -541,6 +541,18 @@ MODEL_REGISTRY = {
         results_subdir="transformer",
         run_id_override="v2_reltime_tattn_prev_c8x384",
     ),
+    "teav_v2_reltime_prev": dict(
+        path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/multitask_infections/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="V1b-+RelTime+Prev",
+        folder_tag="v2_relp",
+        full="t-EAV-TF V1b (+RelTime +PrevLoss, no TaskAttn)",
+        calibrated=True,
+        val_tag="raw_stcond",
+        multitask=True,
+        multitask_scope="multitask_infections",
+        results_subdir="transformer",
+        run_id_override="v2_reltime_prev_c8x384",
+    ),
     "tf_c8x384_optpt_optft_mti": dict(
         path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/multitask_infections/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
         display="TFC8-OptPT-OptFT",
