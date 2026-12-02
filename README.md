@@ -2,14 +2,14 @@
 
 End-to-end clinical risk modeling suite for longitudinal electronic health records, combining sequence-based deep learning models, tabular machine learning baselines, data preprocessing, and a Dockerized clinical decision-support web tool.
 
-## Sub-Packages
+## Sub-packages
 
-| Sub-Package | Purpose | Directory |
+| Sub-package | Purpose | Directory |
 | :--- | :--- | :--- |
-| **Data Pipeline** | Preprocessing raw clinical tables into portable sequence and tabular stores | [data_pipeline/](data_pipeline/) |
-| **Web Tool** | Dockerized clinical decision-support interface using a pre-exported model & embeddings bundle | [web_tool/](web_tool/) |
+| Data pipeline | Preprocessing raw clinical tables into portable sequence and tabular stores | [data_pipeline/](data_pipeline/) |
+| Web tool | Dockerized clinical decision-support interface using a pre-exported model and embeddings bundle | [web_tool/](web_tool/) |
 
-## Repository Layout
+## Repository layout
 
 ```text
 aiidkit/
@@ -19,14 +19,14 @@ aiidkit/
 ├── configs/             # YAML configurations for sequence and tabular models
 ├── web_tool/            # Flask UI, bundle exporter, and static assets
 ├── Dockerfile           # Production container image for web_tool
-└── docker-compose.yml   # Local / server deployment for web_tool
+└── docker-compose.yml   # Local and server deployment for web_tool
 ```
 
 ---
 
-## Modeling & Evaluation
+## Modeling and evaluation
 
-### 1. Setup & Data Placement
+### 1. Setup and data placement
 
 Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/):
 
@@ -36,12 +36,14 @@ cd aiidkit
 uv sync
 ```
 
-Point `data_dir` in the YAML files under `configs/` to your preprocessed sequence and tabular data directories. Model checkpoints, predictions, and analysis outputs are written under `results/` (git-ignored).
+Set `data_dir` in the YAML files under `configs/` to your preprocessed sequence and tabular data directories. Model checkpoints, predictions, and analysis outputs are written under `results/` (git-ignored).
 
-### 2. Sequence Model Training
+### 2. Training sequence models
+
+The YAML configs ship with default hyperparameters previously selected via Optuna, so you can run pre-training and fine-tuning directly:
 
 ```bash
-# 1. Self-supervised pre-training (MLM)
+# 1. Self-supervised pre-training
 .venv/bin/python scripts/train_mlm.py \
   -c configs/discriminative_training_compact.yaml \
   -o '{"data_split_type":"temporal_split"}'
@@ -53,39 +55,59 @@ Point `data_dir` in the YAML files under `configs/` to your preprocessed sequenc
   -o '{"data_split_type":"temporal_split"}'
 ```
 
-### 3. Tabular Machine Learning Baselines
+*Optional hyperparameter tuning*: run `scripts/train_optuna_pretrain.py` and `scripts/train_optuna.py` before step 2 if you want to re-optimize hyperparameters on a new dataset or split.
+
+### 3. Training tabular machine learning baselines
+
+Trains Logistic Regression, Random Forest, and XGBoost baselines on the same splits and labels. By default this runs Optuna hyperparameter search per task and horizon (pass `--fixed_hp` to use the fixed defaults in the config instead):
 
 ```bash
-# Hyperparameter optimization (Logistic Regression, Random Forest, XGBoost)
 .venv/bin/python scripts/train_classic_ml.py \
   -c configs/discriminative_classic_ml.yaml \
   --tasks infection_bacteria \
   --models logistic_regression random_forest xgboost \
   -o '{"data_split_type":"temporal_split"}'
-
-# Repeated multi-run evaluation reusing tuned hyperparameters
-.venv/bin/python scripts/train_classic_ml.py \
-  -c configs/discriminative_classic_ml.yaml \
-  --tasks infection_bacteria \
-  --reuse-best-params \
-  --seeds 1234 1235 1236 1237 1238 \
-  -o '{"data_split_type":"temporal_split"}'
 ```
 
-### 4. Statistical Comparison & Analysis
+### 4. Repeated runs for confidence intervals (optional)
+
+For multi-run confidence intervals and paired significance tests instead of single-run bootstrapping, repeat training across multiple random seeds (for example, 5 runs):
+- **Sequence models**: run `train_classification.py` once per seed with `-o '{"finetuner":{"seed":<seed>,"ft_subdir":"finetuning_seeds/seed_<seed>"}}'`.
+- **Tabular baselines**: pass `--reuse-best-params --seeds 1234 1235 1236 1237 1238` to `train_classic_ml.py`.
+
+When repeated sequence-model runs are used, run `select_best_model.py` once to link the highest validation-set checkpoint into the canonical `finetuning/` directory for single-model downstream analyses (interpretability, stratification, and web-tool export). This step is not needed after a single fine-tuning run:
 
 ```bash
-# Multi-run comparison (95% confidence intervals, paired t-tests, calibration, ROC/PR/DCA plots)
+.venv/bin/python scripts/select_best_model.py \
+  --run-root results/transformer/temporal_split/<run_id> \
+  --task multitask_infections \
+  --seeds 1234 1235 1236 1237 1238
+```
+
+### 5. Evaluation and downstream analysis
+
+Run the analysis scripts in order after training completes:
+
+```bash
+# 1. Head-to-head statistical comparison (pass --seeds for multi-run CIs and paired t-tests, or omit for bootstrap CIs)
 .venv/bin/python scripts/analysis_comparison.py \
   --splits random_split temporal_split center_split \
   --tasks infection_bacteria \
   --proposed-model teav_tf \
   --contender-models logistic_regression random_forest xgboost \
   --seeds 1234 1235 1236 1237 1238
+
+# 2. Feature attribution (Integrated Gradients on the selected model)
+.venv/bin/python scripts/analysis_interpretability.py \
+  -c configs/discriminative_training_compact.yaml \
+  --data-split-type temporal_split \
+  --proposed-model teav_tf
+
+# 3. Subgroup stratification and cohort clustering (on the selected model)
+.venv/bin/python scripts/analysis_stratification.py \
+  -c configs/discriminative_training_compact.yaml \
+  --data-split-type temporal_split \
+  --proposed-model teav_tf
 ```
 
-Additional analysis scripts under `scripts/`:
-- `analysis_interpretability.py` — Feature attribution analysis
-- `analysis_stratification.py` — Subgroup stratification and cohort clustering
-- `select_best_model.py` — Links the best validation-set model across repeated runs for downstream analysis and web deployment
-- `train_all.sh` & `submit_*.sh` — HPC Slurm orchestration scripts
+For HPC execution, `scripts/train_all.sh` and `scripts/submit_*.sh` orchestrate these stages as chained Slurm jobs.
