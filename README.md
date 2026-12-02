@@ -4,11 +4,11 @@ End-to-end clinical risk modeling suite for solid-organ transplant recipients (`
 
 ## Sub-Packages
 
-| Sub-Package | Purpose | Guide |
+| Sub-Package | Purpose | Directory |
 | :--- | :--- | :--- |
-| **`data_pipeline/`** | STCS `v4.0` preprocessing into portable `teav/`, `classic_ml/`, and `longitudinal/` stores | [data_pipeline/README.md](data_pipeline/README.md) |
-| **`src/` + `scripts/` + `configs/`** | `t-EAV-Transformer` pre-training & multi-task fine-tuning, Classic ML baselines, 5-run comparisons, interpretability & stratification | [scripts/README.md](scripts/README.md) |
-| **`web_tool/`** | Dockerized clinical decision-support interface using a pre-exported model & embeddings bundle | [web_tool/README.md](web_tool/README.md) |
+| **`data_pipeline/`** | STCS `v4.0` preprocessing into portable `teav/`, `classic_ml/`, and `longitudinal/` stores | [data_pipeline/](data_pipeline/) |
+| **`src/` + `scripts/` + `configs/`** | `t-EAV-Transformer` pre-training & multi-task fine-tuning, Classic ML baselines, 5-run comparisons, interpretability & stratification | [scripts/](scripts/) |
+| **`web_tool/`** | Dockerized clinical decision-support interface using a pre-exported model & embeddings bundle | [web_tool/](web_tool/) |
 
 ## Repository Layout
 
