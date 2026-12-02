@@ -19,14 +19,20 @@ prediction_tasks:
   death:                          {fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600], horizons: [360, 720, 1800]}
   graft_loss:                     {fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600], horizons: [360, 720, 1800]}
 
-# Columns to exclude from input features
+# Columns to exclude from input features (supports fnmatch wildcards)
 ignore_columns:
   - "patientkey"
   - "patientid"
   - "obs_end_days"
   - "fup"
   - "split"
+  - "split_group"
   - "label_*"
+  - "Recency_*"
+  - "*_slope"
+  - "*_min"
+  - "*_max"
+  - "*_last"
 
 # Hyper parameters for all model types
 train_data_augment: random  # random (continuous daily landmarks), all (30d grid), valid, none

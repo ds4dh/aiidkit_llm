@@ -190,6 +190,10 @@ configs/run_configs
 scoping_review/data
 scoping_review/results
 web_tool/server_bundle/
+data_pipeline/.venv/
+data_pipeline/data
+data_pipeline/results
+data_pipeline/**/*.egg-info/
 web_tool/.env
 
 # Ad-hoc exploratory SLURM launchers & cluster handoff notes

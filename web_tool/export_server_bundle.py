@@ -56,6 +56,7 @@ import config as CONFIG
 from bundle_io import (
     BIN_LABELS,
     compute_bin_bounds,
+    detect_static_conditioning,
     preprocess_events_batch,
     sanitize_run_metadata,
     serialize_bin_intervals,
@@ -149,6 +150,15 @@ def verify_bundle_privacy(bundle_dir: Path) -> dict:
 
 
 def _load_vocab_and_bins(data_dir: Path) -> tuple[dict[str, int], dict]:
+    # v4.0 portable dynamic t-EAV store: manifest.json holds both vocab and bin_bounds
+    manifest_path = data_dir / "manifest.json"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        vocab = {str(k): int(v) for k, v in manifest["vocab"].items()}
+        bins = manifest.get("bin_bounds", manifest.get("bin_intervals", {}))
+        return vocab, bins
+
+    # Legacy v3.9 fallback
     from src.data.patient_dataset import resolve_processed_cache_dir
 
     candidates = [
@@ -169,7 +179,7 @@ def _load_vocab_and_bins(data_dir: Path) -> tuple[dict[str, int], dict]:
             c = pickle.load(f)
         return dict(c["vocab"]), c["bin_intervals"]
 
-    raise FileNotFoundError(f"Could not find vocab.pkl / bin_intervals.pkl for {data_dir}")
+    raise FileNotFoundError(f"Could not find manifest.json or vocab.pkl / bin_intervals.pkl for {data_dir}")
 
 
 def _pretokenize_fup_splits_once(
@@ -181,11 +191,88 @@ def _pretokenize_fup_splits_once(
     all_needed_label_keys: list[str],
     max_val_rows: int = 400,
     max_test_rows: int = 500,
+    separate_static: bool = False,
 ) -> tuple[dict[int, dict], dict[int, dict]]:
     """
-    Load and tokenize validation & test FUP splits ONCE in memory so sweeping all 5
-    specialist models on GPU takes ~40s total instead of repeating Arrow I/O 5 times.
+    Load and tokenize validation & test FUP splits ONCE in memory so sweeping
+    all specialist/multitask models is fast. Supports both v4.0 portable dynamic
+    t-EAV stores (manifest.json + sequences.npz) and legacy v3.9 Arrow FUP folders.
     """
+    from src.data.dynamic_store import is_dynamic_teav_dir, get_dynamic_teav_store
+
+    if is_dynamic_teav_dir(data_dir):
+        print(f"[Export] Materializing v4.0 dynamic t-EAV store (separate_static={separate_static}) from {data_dir}...")
+        t0 = time.time()
+        store = get_dynamic_teav_store(data_dir)
+        split_col = store.splits_arr
+        max_fup_arr = store.max_allowed_fup_arr
+
+        raw_test_pidxs_seen: list[int] = []
+        raw_test_pidxs_set: set[int] = set()
+
+        def _load_v4_split(fup_list: list[int], split_name: str, max_rows: int, collect_anon: bool = False) -> dict[int, dict]:
+            out: dict[int, dict] = {}
+            split_mask = (split_col == split_name)
+            for fup in fup_list:
+                eligible = np.flatnonzero(split_mask & (max_fup_arr >= int(fup)))
+                if len(eligible) == 0:
+                    continue
+                if len(eligible) > max_rows:
+                    eligible = eligible[:max_rows]
+                n_rows = int(len(eligible))
+                if collect_anon:
+                    for pi in eligible:
+                        pii = int(pi)
+                        if pii not in raw_test_pidxs_set:
+                            raw_test_pidxs_set.add(pii)
+                            raw_test_pidxs_seen.append(pii)
+
+                samples = []
+                for pi in eligible:
+                    seq = store.build_tokenized_sequence(
+                        int(pi),
+                        max_time_inclusive=int(fup),
+                        derived_day=int(fup),
+                        separate_static=separate_static,
+                    )
+                    seq["split"] = split_name
+                    samples.append(seq)
+
+                fup_vec = np.full(n_rows, int(fup), dtype=np.int64)
+                lbl_raw = store.compute_labels_batch(
+                    eligible.astype(np.int64), fup_vec, split=split_name, label_keys=all_needed_label_keys
+                )
+                labels_by_col: dict[str, np.ndarray] = {}
+                for lk, arr in lbl_raw.items():
+                    a = np.asarray(arr, dtype=np.int64)
+                    labels_by_col[lk] = np.where(a == -100, -100, np.where(a == 1, 1, 0)).astype(np.int8)
+
+                out[int(fup)] = {
+                    "samples": samples,
+                    "labels_by_col": labels_by_col,
+                    "n_rows": n_rows,
+                    "_raw_pidxs": [int(x) for x in eligible] if collect_anon else None,
+                }
+            return out
+
+        val_map = _load_v4_split(val_fups, "validation", max_val_rows, collect_anon=False)
+        test_map = _load_v4_split(test_fups, "test", max_test_rows, collect_anon=True)
+
+        # CSPRNG-shuffled anonymous slots (1..M) over unique test patient indices
+        slot_pool = list(range(1, len(raw_test_pidxs_seen) + 1))
+        secrets.SystemRandom().shuffle(slot_pool)
+        ephemeral_map = dict(zip(raw_test_pidxs_seen, slot_pool))
+        for t_entry in test_map.values():
+            rp_list = t_entry.pop("_raw_pidxs", None)
+            if rp_list is not None:
+                t_entry["anon_slots"] = np.array([ephemeral_map[rp] for rp in rp_list], dtype=np.int16)
+            else:
+                t_entry["anon_slots"] = np.arange(1, t_entry["n_rows"] + 1, dtype=np.int16)
+        del raw_test_pidxs_seen, raw_test_pidxs_set, ephemeral_map
+        print(f"[Export] Materialized v4.0 FUP slices ({len(val_map)} val, {len(test_map)} test) in {time.time() - t0:.1f}s.")
+        return val_map, test_map
+
+    # Legacy v3.9 Arrow folder path
     from datasets import disable_caching, load_from_disk
 
     disable_caching()
@@ -301,6 +388,8 @@ def _export_single_domain_on_device(
         clean_run_meta["label_keys"] = label_keys
 
     use_num_emb = bool(clean_run_meta.get("use_numerical_embedding", True))
+    use_static_cond = detect_static_conditioning(clean_run_meta)
+    clean_run_meta["use_static_conditioning"] = use_static_cond
     model_args = {"num_labels": num_labels, "problem_type": problem_type}
     if device == "cpu":
         model_args["dtype"] = "float32"
@@ -313,6 +402,7 @@ def _export_single_domain_on_device(
             "eav_mappings": CONFIG.EAV_MAPPINGS,
             "time_mapping": CONFIG.TIME_MAPPING,
             "use_numerical_embedding": use_num_emb,
+            "use_static_conditioning": use_static_cond,
         },
         model_args=model_args,
         enforce_monotonicity=enforce_monotonicity,
@@ -359,6 +449,10 @@ def _export_single_domain_on_device(
                     else:
                         m = am.unsqueeze(-1)
                         pooled = (lh * m).sum(dim=1) / m.sum(dim=1).clamp(min=1e-9)
+                    static_ctx = getattr(model.patient_embedder, "_last_static_context", None)
+                    if static_ctx is not None and hasattr(model, "static_cls_fusion"):
+                        fusion_dtype = model.static_cls_fusion[0].weight.dtype
+                        pooled = pooled + model.static_cls_fusion(static_ctx.to(dtype=fusion_dtype)).to(dtype=pooled.dtype)
                     emb_chunks.append(pooled.float().cpu().numpy())
         return np.vstack(logits_chunks), (np.vstack(emb_chunks) if need_embs else None)
 
@@ -496,10 +590,12 @@ def export_bundle(
         cleaned_metas[d_key] = cm
         all_label_keys_set.update(lks)
 
+    any_static_cond = any(detect_static_conditioning(cm) for cm in cleaned_metas.values())
     val_fups = [0, 30, 60, 90, 120, 150, 180, 240, 300, 360]
     test_fups = list(CONFIG.PRECOMPUTED_FUPS)
     val_map, test_map = _pretokenize_fup_splits_once(
-        eff_data_dir, vocab, bin_intervals, val_fups, test_fups, sorted(all_label_keys_set)
+        eff_data_dir, vocab, bin_intervals, val_fups, test_fups, sorted(all_label_keys_set),
+        separate_static=any_static_cond,
     )
 
     if output_dir.exists():

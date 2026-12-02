@@ -45,6 +45,7 @@ from bundle_io import (
     BIN_LABELS,
     build_vocabulary_concept_bank,
     compute_bin_bounds,
+    detect_static_conditioning,
     estimate_imminence_from_calibrated_probs,
     load_bin_intervals_json,
     load_cohort_embeddings_npz,
@@ -153,7 +154,75 @@ def _pool_model_embeddings(model, outputs, attn_mask):
     else:
         mask = attn_mask.unsqueeze(-1)
         pooled = (last_hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
+    static_ctx = getattr(getattr(model, "patient_embedder", None), "_last_static_context", None)
+    if static_ctx is not None and hasattr(model, "static_cls_fusion"):
+        fusion_dtype = model.static_cls_fusion[0].weight.dtype
+        pooled = pooled + model.static_cls_fusion(static_ctx.to(dtype=fusion_dtype)).to(dtype=pooled.dtype)
     return pooled.float()
+
+
+def _build_inference_sample(
+    proc: dict,
+    raw_events: list[dict],
+    label_keys: list[str],
+    use_static_cond: bool,
+) -> tuple[dict, list[int]]:
+    """Build a collator-ready sample dict, separating static tokens when StaticContextEncoder is enabled."""
+    ent_ids = np.asarray(proc["entity_id"][0], dtype=np.int64)
+    attr_ids = np.asarray(proc["attribute_id"][0], dtype=np.int64)
+    val_ids = np.asarray(proc["value_id"][0], dtype=np.int64)
+    val_nums = np.asarray(proc["value_num"][0], dtype=np.float32)
+    times = np.asarray(proc["days_since_tpx"][0], dtype=np.float32)
+
+    if not use_static_cond:
+        sample = {
+            "entity_id": ent_ids,
+            "attribute_id": attr_ids,
+            "value_id": val_ids,
+            "value_num": val_nums,
+            "days_since_tpx": times,
+            "split": "test",
+        }
+        for lk in label_keys:
+            sample[lk] = 0.0
+        return sample, list(range(len(raw_events)))
+
+    static_ents = STATIC_ENTITY_SET | {"Patient", "Donor"}
+    st_idx = [i for i, e in enumerate(raw_events) if e.get("entity") in static_ents]
+    dyn_idx = [i for i, e in enumerate(raw_events) if e.get("entity") not in static_ents]
+
+    if dyn_idx:
+        d_ent, d_attr, d_val, d_vnum, d_t = ent_ids[dyn_idx], attr_ids[dyn_idx], val_ids[dyn_idx], val_nums[dyn_idx], times[dyn_idx]
+    else:
+        d_ent = np.array([0], dtype=np.int64)
+        d_attr = np.array([0], dtype=np.int64)
+        d_val = np.array([0], dtype=np.int64)
+        d_vnum = np.array([np.nan], dtype=np.float32)
+        d_t = np.array([0.0], dtype=np.float32)
+
+    if st_idx:
+        s_ent, s_attr, s_val, s_vnum = ent_ids[st_idx], attr_ids[st_idx], val_ids[st_idx], val_nums[st_idx]
+    else:
+        s_ent = np.array([0], dtype=np.int64)
+        s_attr = np.array([0], dtype=np.int64)
+        s_val = np.array([0], dtype=np.int64)
+        s_vnum = np.array([np.nan], dtype=np.float32)
+
+    sample = {
+        "entity_id": d_ent,
+        "attribute_id": d_attr,
+        "value_id": d_val,
+        "value_num": d_vnum,
+        "days_since_tpx": d_t,
+        "static_entity_id": s_ent,
+        "static_attribute_id": s_attr,
+        "static_value_id": s_val,
+        "static_value_num": s_vnum,
+        "split": "test",
+    }
+    for lk in label_keys:
+        sample[lk] = 0.0
+    return sample, dyn_idx
 
 
 def parse_clusters_into_risk_groups(cluster_rates: list) -> dict:
@@ -244,6 +313,7 @@ def _register_domain_spec(d_key: str, d_spec: dict, use_gpu: bool) -> dict:
         else [f"label_{t}_{h:04d}d" for t in raw_tasks for h in raw_horizons]
     )
     use_num_emb = bool(run_meta.get("use_numerical_embedding", True))
+    use_static_cond = detect_static_conditioning(run_meta)
 
     task_cols_map: dict[str, list[int]] = {}
     task_horizons_map: dict[str, list[int]] = {}
@@ -269,6 +339,7 @@ def _register_domain_spec(d_key: str, d_spec: dict, use_gpu: bool) -> dict:
         "enforce_monotonicity": enforce_monotonicity,
         "all_label_keys": all_label_keys,
         "use_num_emb": use_num_emb,
+        "use_static_cond": use_static_cond,
         "tasks_meta": domain_tasks_meta,
         "horizons": raw_horizons,
         "default_horizon": default_h,
@@ -322,6 +393,7 @@ def _get_domain_model_and_collator(d_key: str) -> tuple:
             "eav_mappings": CONFIG.EAV_MAPPINGS,
             "time_mapping": CONFIG.TIME_MAPPING,
             "use_numerical_embedding": dom["use_num_emb"],
+            "use_static_conditioning": dom.get("use_static_cond", False),
         },
         model_args=model_load_args,
         enforce_monotonicity=dom["enforce_monotonicity"],
@@ -938,7 +1010,8 @@ def _compute_domain_trajectory_real(
             "value":     [e["value"] for e in evs_f],
             "time":      [e.get("days_since_tpx", 0.0) for e in evs_f],
         }
-        processed_rows.append(
+        processed_rows.append((
+            evs_f,
             preprocess_events_batch(
                 {k: [v] for k, v in batch_raw.items()},
                 vocab=_REAL_VOCAB,
@@ -947,27 +1020,19 @@ def _compute_domain_trajectory_real(
                 time_mapping=CONFIG.TIME_MAPPING,
                 eav_mappings=CONFIG.EAV_MAPPINGS,
                 bin_bounds=bin_bounds,
-            )
-        )
+            ),
+        ))
 
     with _MODEL_LOCK:
         model, collator = _get_domain_model_and_collator(d_key)
         device = next(model.parameters()).device
         model_dtype = next(model.parameters()).dtype
         device_type = "cuda" if "cuda" in str(device) else "cpu"
+        use_static_cond = bool(dom.get("use_static_cond", False))
 
         samples = []
-        for proc in processed_rows:
-            sample = {
-                "entity_id":      np.array(proc["entity_id"][0]),
-                "attribute_id":   np.array(proc["attribute_id"][0]),
-                "value_id":       np.array(proc["value_id"][0]),
-                "value_num":      np.array(proc["value_num"][0], dtype=np.float32),
-                "days_since_tpx": np.array(proc["days_since_tpx"][0]),
-                "split":          "test",
-            }
-            for lk in collator.label_keys:
-                sample[lk] = 0.0
+        for evs_f, proc in processed_rows:
+            sample, _ = _build_inference_sample(proc, evs_f, collator.label_keys, use_static_cond)
             samples.append(sample)
 
         batch_collated = collator.torch_call(samples)
@@ -1068,16 +1133,9 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
             cfg_ig_steps = getattr(CONFIG, "IG_STEPS", None)
             n_steps = int(cfg_ig_steps) if cfg_ig_steps else (32 if device_type == "cuda" else 16)
 
-            sample = {
-                "entity_id":      np.array(processed["entity_id"][0]),
-                "attribute_id":   np.array(processed["attribute_id"][0]),
-                "value_id":       np.array(processed["value_id"][0]),
-                "value_num":      np.array(processed["value_num"][0], dtype=np.float32),
-                "days_since_tpx": np.array(processed["days_since_tpx"][0]),
-                "split":          "test",
-            }
-            for lk in collator.label_keys:
-                sample[lk] = 0.0
+            use_static_cond = bool(dom.get("use_static_cond", False))
+            sample, dyn_idx = _build_inference_sample(processed, events, collator.label_keys, use_static_cond)
+            n_dyn = len(dyn_idx)
 
             batch = collator.torch_call([sample])
             input_dict = {
@@ -1125,17 +1183,21 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
                         token_attr = (avg_grad * diff_val_emb).sum(dim=-1).detach().cpu().numpy()
 
                         aligned = np.zeros(n_events, dtype=np.float64)
-                        if n_events + 2 <= len(token_attr):
-                            aligned[:] = token_attr[1 : 1 + n_events]
-                        elif len(token_attr) == max_pos and n_events + 2 > max_pos:
-                            avail_event_slots = max_pos - 3
-                            head_len = avail_event_slots // 2
-                            tail_len = avail_event_slots - head_len
-                            aligned[:head_len] = token_attr[1 : 1 + head_len]
-                            aligned[n_events - tail_len :] = token_attr[2 + head_len : 2 + head_len + tail_len]
-                        else:
-                            copy_n = min(n_events, max(0, len(token_attr) - 2))
-                            aligned[:copy_n] = token_attr[1 : 1 + copy_n]
+                        if n_dyn > 0:
+                            dyn_aligned = np.zeros(n_dyn, dtype=np.float64)
+                            if n_dyn + 2 <= len(token_attr):
+                                dyn_aligned[:] = token_attr[1 : 1 + n_dyn]
+                            elif len(token_attr) == max_pos and n_dyn + 2 > max_pos:
+                                avail_event_slots = max_pos - 3
+                                head_len = avail_event_slots // 2
+                                tail_len = avail_event_slots - head_len
+                                dyn_aligned[:head_len] = token_attr[1 : 1 + head_len]
+                                dyn_aligned[n_dyn - tail_len :] = token_attr[2 + head_len : 2 + head_len + tail_len]
+                            else:
+                                copy_n = min(n_dyn, max(0, len(token_attr) - 2))
+                                dyn_aligned[:copy_n] = token_attr[1 : 1 + copy_n]
+                            for di, orig_i in enumerate(dyn_idx):
+                                aligned[orig_i] = dyn_aligned[di]
                         event_scores_by_col[col_idx] = aligned
             finally:
                 hook_handle.remove()

@@ -1,19 +1,16 @@
 # Deploying AIIDKIT Web Tool with Docker (`ds4dh.unige.ch`)
 
-This guide explains how to package and run the AIIDKIT Clinical Decision Support Tool inside an isolated **Docker** container powered by the **5-Domain Specialist Multi-Task Suite (`B_CAT_MT`)** using **strictly de-identified patient embeddings** (zero raw clinical records on the web server) and **HTTP Basic Auth**.
+This guide explains how to package and run the AIIDKIT Clinical Decision Support Tool inside an isolated **Docker** container powered by the **Compact `8L × 384d` `t-EAV-Transformer` (`v4.0`, temporal split)** using **strictly de-identified patient embeddings** (zero raw clinical records on the web server) and **HTTP Basic Auth**.
 
 ---
 
-## 1. Specialist Multi-Model Architecture (`B_CAT_MT`) & Privacy Bundle
+## 1. Multi-Task Architecture (`t-EAV-Transformer`) & Privacy Bundle
 
-To maximize predictive accuracy and match clinical decision time-scales across all 13 post-transplant outcomes, the web tool routes predictions and UMAP cohort manifolds across **5 domain-specialist models**:
-1. **`bacteria`** (`multitask_bacteria`): 5 bacterial pathogen groups @ **30d, 60d, 90d**
-2. **`viruses`** (`multitask_viruses`): 4 viral pathogen groups (CMV, BKPyV, Herpes, General) @ **30d, 60d, 90d**
-3. **`fungi`** (`multitask_fungi`): All Fungi & *Candida* spp. @ **30d, 60d, 90d**
-4. **`graft_loss`** (`graft_loss`): Allograft Failure @ **1 year, 2 years, 5 years** (`360d, 720d, 1800d`)
-5. **`death`** (`death`): Patient Mortality @ **1 year, 2 years, 5 years** (`360d, 720d, 1800d`)
+The web tool loads a de-identified embeddings-only server bundle (`web_tool/server_bundle/`, ~`34 MB` for the 11-task acute infections model) containing:
+1. **`infections`** (`multitask_infections`): All **11 acute infection tasks** (5 bacterial, 4 viral, 2 fungal) @ **30d, 60d, 90d** (33 calibrated heads, static-conditioned via `StaticContextEncoder`).
+2. *(Optional, auto-discovered whenever trained)* **`graft_loss`** (`graft_loss`) & **`death`** (`death`) @ **1 year, 2 years, 5 years** (`360d, 720d, 1800d`).
 
-Raw transplant cohort data (`/home/shares/ds4dh/...`) **never leaves the HPC cluster** and is **never mounted** into the web container. Instead, `web_tool/export_server_bundle.py` exports `server_bundle/` (~`1.14 GB` total across all 5 models + 5 embedding sets):
+Raw transplant cohort data (`/home/shares/ds4dh/...`) **never leaves the HPC cluster** and is **never mounted** into the web container. Instead, `web_tool/export_server_bundle.py` exports `server_bundle/`:
 
 ```text
 server_bundle/
@@ -22,11 +19,7 @@ server_bundle/
 │   ├── vocab.json                    # Shared clinical concept token -> ID dictionary
 │   └── bin_intervals.json            # Shared population quantile cutoffs per lab test
 └── domains/
-    ├── bacteria/   (model/, platt_params.json, cohort_embeddings.npz)
-    ├── viruses/    (model/, platt_params.json, cohort_embeddings.npz)
-    ├── fungi/      (model/, platt_params.json, cohort_embeddings.npz)
-    ├── graft_loss/ (model/, platt_params.json, cohort_embeddings.npz)
-    └── death/      (model/, platt_params.json, cohort_embeddings.npz)
+    └── infections/ (model/, platt_params.json, cohort_embeddings.npz)
 ```
 
 ### Key Privacy & Systems Guarantees

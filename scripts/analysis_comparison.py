@@ -128,6 +128,15 @@ parser.add_argument(
     help="Optional explicit prediction horizons in days (e.g. --horizons 30 60 90 180 360 720 1800). "
          "Defaults to [30, 60, 90] for infections and [360, 720, 1800] for death/graft_loss.",
 )
+parser.add_argument(
+    "--seeds",
+    type=int,
+    nargs="+",
+    default=None,
+    help="Optional list of training/fine-tuning seeds (e.g. --seeds 1234 1235 1236 1237 1238). "
+         "When provided (>=2 seeds), computes point estimates as the across-seed mean, 95%% t-CIs "
+         "from the multi-seed runs instead of bootstrapping, and paired t-tests across seeds.",
+)
 args = parser.parse_args()
 
 THRESHOLD_MODE = args.threshold_mode
@@ -136,6 +145,7 @@ TARGET_RECALL = TARGET_RECALL_INPUT / 100.0
 THRESHOLD_TUNING_SET = "validation"
 MAX_WORKERS = max(1, args.workers)
 RESULTS_DIR = Path(args.results_dir)
+SEEDS = list(args.seeds) if args.seeds else None
 
 
 # ================================================================================
@@ -462,15 +472,75 @@ MODEL_REGISTRY = {
     ),
     "tf_c8x384_optpt_mti": dict(
         path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/multitask_infections/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
-        display="TFC8-OptPT-MTI",
-        folder_tag="tf_c8x384_optpt_mti",
-        full="Compact 8Lx384d Optuna-PT (#29) + Optuna-FT (#41) (MT-Infections 11t, KEEP)",
+        display="t-EAV-TF",
+        folder_tag="teav_tf",
+        full="t-EAV-Transformer",
         calibrated=True,
         val_tag="raw_stcond",
         multitask=True,
         multitask_scope="multitask_infections",
         results_subdir="transformer",
         run_id_override="optuna_pt_ft_c8x384",
+    ),
+    "teav_tf_cat": dict(
+        path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/{{task}}/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="t-EAV-TF-Cat",
+        folder_tag="teav_tf_cat",
+        full="t-EAV-Transformer (Per-Category MT)",
+        calibrated=True,
+        val_tag="raw_stcond",
+        multitask=True,
+        multitask_scope="domain",
+        results_subdir="transformer",
+        run_id_override="optuna_pt_ft_c8x384",
+    ),
+    "teav_v2_base": dict(
+        path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/multitask_infections/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="V0-Base",
+        folder_tag="v2_base",
+        full="t-EAV-TF V0 (Common HPs)",
+        calibrated=True,
+        val_tag="raw_stcond",
+        multitask=True,
+        multitask_scope="multitask_infections",
+        results_subdir="transformer",
+        run_id_override="v2_base_c8x384",
+    ),
+    "teav_v2_reltime": dict(
+        path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/multitask_infections/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="V1-+RelTime",
+        folder_tag="v2_reltime",
+        full="t-EAV-TF V1 (+Relative Time)",
+        calibrated=True,
+        val_tag="raw_stcond",
+        multitask=True,
+        multitask_scope="multitask_infections",
+        results_subdir="transformer",
+        run_id_override="v2_reltime_c8x384",
+    ),
+    "teav_v2_tattn": dict(
+        path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/multitask_infections/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="V2-+TaskAttn",
+        folder_tag="v2_tattn",
+        full="t-EAV-TF V2 (+RelTime +TaskAttn)",
+        calibrated=True,
+        val_tag="raw_stcond",
+        multitask=True,
+        multitask_scope="multitask_infections",
+        results_subdir="transformer",
+        run_id_override="v2_reltime_tattn_c8x384",
+    ),
+    "teav_v2_prev": dict(
+        path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/multitask_infections/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="V3-+PrevLoss",
+        folder_tag="v2_prev",
+        full="t-EAV-TF V3 (+RelTime +TaskAttn +PrevLoss)",
+        calibrated=True,
+        val_tag="raw_stcond",
+        multitask=True,
+        multitask_scope="multitask_infections",
+        results_subdir="transformer",
+        run_id_override="v2_reltime_tattn_prev_c8x384",
     ),
     "tf_c8x384_optpt_optft_mti": dict(
         path_template=f"transformer/{{split}}/{{run_id}}_raw_stcond/finetuning/multitask_infections/hrz(0030-0060-0090)_fut(random)_fuv({_DEFAULT_FUV_TAG})",
@@ -681,21 +751,21 @@ MODEL_REGISTRY = {
         results_subdir="survival_transformer",
     ),
     "logistic_regression": dict(
-        path_template=f"classic_ml/{{split}}/logistic_regression/{{task}}/hrz({{horizon:04d}})_fut(all)_fuv({_DEFAULT_FUV_TAG})",
+        path_template=f"classic_ml/{{split}}/logistic_regression/{{task}}/hrz({{horizon:04d}})_fut(random)_fuv({_DEFAULT_FUV_TAG})",
         display="LR",
         folder_tag="lr",
         full="Logistic regression",
         calibrated=True,
     ),
     "random_forest": dict(
-        path_template=f"classic_ml/{{split}}/random_forest/{{task}}/hrz({{horizon:04d}})_fut(all)_fuv({_DEFAULT_FUV_TAG})",
+        path_template=f"classic_ml/{{split}}/random_forest/{{task}}/hrz({{horizon:04d}})_fut(random)_fuv({_DEFAULT_FUV_TAG})",
         display="RF",
         folder_tag="rf",
         full="Random forest",
         calibrated=True,
     ),
     "xgboost": dict(
-        path_template=f"classic_ml/{{split}}/xgboost/{{task}}/hrz({{horizon:04d}})_fut(all)_fuv({_DEFAULT_FUV_TAG})",
+        path_template=f"classic_ml/{{split}}/xgboost/{{task}}/hrz({{horizon:04d}})_fut(random)_fuv({_DEFAULT_FUV_TAG})",
         display="XGB",
         folder_tag="xgb",
         full="XGBoost",
@@ -705,6 +775,7 @@ MODEL_REGISTRY = {
 
 
 _MODEL_ALIASES = {
+    "teav_tf": "tf_c8x384_optpt_mti",
     "tf_raw": "tf_raw_st",
     "tf_bin": "tf_bin_st",
     "tfg_raw": "tfg_raw_st",
@@ -844,7 +915,34 @@ MAIN_METRIC_MAPPING = [
 # Cache logic (some computations are long)
 # ================================================================================
 
-CACHE_SCHEMA_VERSION = 8
+CACHE_SCHEMA_VERSION = 9
+
+def _predictions_csv_for_seed(model: str, split: str, task: str, dataset_split: str, horizon: int, seed: int | None = None) -> Path:
+    """Resolve the exact CSV path for one model/split/task/horizon, optionally for a specific training seed."""
+    canon = _predictions_csv(model, split, task, dataset_split, horizon)
+    if seed is None:
+        return canon
+    entry = MODEL_ENTRIES[model]
+    if "val_tag" in entry:
+        # Transformer: replace `/finetuning/` with `/finetuning_seeds/seed_<seed>/`
+        parts = list(canon.parts)
+        for idx, part in enumerate(parts):
+            if part == "finetuning":
+                seed_path = Path(*parts[:idx], "finetuning_seeds", f"seed_{seed}", *parts[idx + 1:])
+                return seed_path
+        # Fallback if canonical path wasn't found via /finetuning/
+        eff_run_id = entry.get("run_id_override", MODEL_RUN_ID)
+        val_tag = entry["val_tag"]
+        results_subdir = entry.get("results_subdir", "transformer")
+        scope = entry.get("multitask_scope", task)
+        seed_root = RESULTS_DIR / results_subdir / split / f"{eff_run_id}_{val_tag}" / "finetuning_seeds" / f"seed_{seed}" / scope
+        cands = sorted(seed_root.glob(f"hrz(*)/{dataset_split}_predictions.csv"))
+        if cands:
+            return cands[-1]
+        return seed_root / f"{dataset_split}_predictions.csv"
+    # Classic ML: `<canon.parent>/seeds/seed_<seed>/<dataset_split>_predictions.csv`
+    return canon.parent / "seeds" / f"seed_{seed}" / canon.name
+
 
 def _predictions_csv(model: str, split: str, task: str, dataset_split: str, horizon: int) -> Path:
     """Resolve the exact CSV path for one model/split/task/horizon."""
@@ -942,12 +1040,14 @@ def compute_param_hash(task: str, split: str, horizon) -> str:
     """Per-(task, split, horizon) cache hash — invariant to CLI `--tasks` or `--splits` subsets."""
     hs_list = _horizons_for_task(task) if horizon == "combined" else [int(horizon)]
     paths = []
+    seed_iter = [None, *SEEDS] if SEEDS else [None]
     for model in ALL_MODELS:
         for h in hs_list:
             for ds in ("validation", "test"):
-                p = _predictions_csv(model, split, task, ds, h)
-                if p.exists():
-                    paths.append(p)
+                for s in seed_iter:
+                    p = _predictions_csv_for_seed(model, split, task, ds, h, seed=s)
+                    if p.exists():
+                        paths.append(p)
     paths = sorted(set(paths))
     csv_sig = "|".join(f"{p}:{p.stat().st_mtime_ns}:{p.stat().st_size}" for p in paths)
     sig_obj = {
@@ -957,6 +1057,7 @@ def compute_param_hash(task: str, split: str, horizon) -> str:
         "tuning_set": THRESHOLD_TUNING_SET,
         "calibration": USE_CALIBRATED_PROBS,
         "n_bootstrap": N_BOOTSTRAP,
+        "seeds": SEEDS,
         "windows": CLINICAL_WINDOWS,
         "models": ALL_MODELS,
         "proposed_model": PROPOSED_MODEL,
@@ -1040,26 +1141,27 @@ def _load_predictions_csv_slice(csv_path: Path, horizon: int, task: str | None =
     }).reset_index(drop=True)
 
 
-def load_model_predictions(model, task, split, dataset_split, horizon):
+def load_model_predictions(model, task, split, dataset_split, horizon, seed: int | None = None):
     """Load a model's predictions from the tidy per-run '{dataset_split}_predictions.csv'.
 
     The only raw input this analysis uses: no raw datasets, no checkpoints.
     """
     if horizon == "combined":
-        x = [load_model_predictions(model, task, split, dataset_split, h) for h in _horizons_for_task(task)]
+        x = [load_model_predictions(model, task, split, dataset_split, h, seed=seed) for h in _horizons_for_task(task)]
         return (
             pd.concat([d for d in x if not d.empty], ignore_index=True)
             if any(not d.empty for d in x) else pd.DataFrame()
         )
 
-    src = _predictions_csv(model, split, task, dataset_split, horizon)
+    src = _predictions_csv_for_seed(model, split, task, dataset_split, horizon, seed=seed)
     if not src.exists():
         return pd.DataFrame()
 
     # Fingerprint the source CSV (mtime + size) in the cache key so that
     # regenerated CSVs or a different --run-id never serve stale parquet.
     st = src.stat()
-    cp = raw_cache("raw", model, task, split, dataset_split, horizon,
+    seed_tag = f"s{seed}" if seed is not None else "canon"
+    cp = raw_cache("raw", model, task, split, dataset_split, horizon, seed_tag,
                    f"{int(st.st_mtime_ns)}_{st.st_size}")
     if cp.exists():
         try:
@@ -1356,10 +1458,10 @@ def fdr_and_reports(results, outdir, split, hs):
 # Main processing pipeline (per-horizon calibration + macro-averaged combined)
 # ================================================================================
 
-def _load_calibrated_horizon_pair(task: str, split: str, h: int):
+def _load_calibrated_horizon_pair(task: str, split: str, h: int, seed: int | None = None):
     """Load, align, and globally Platt-calibrate `(val, test)` for one single horizon `h`."""
-    val_h = {m: load_model_predictions(m, task, split, "validation", h) for m in ALL_MODELS}
-    test_h = {m: load_model_predictions(m, task, split, "test", h) for m in ALL_MODELS}
+    val_h = {m: load_model_predictions(m, task, split, "validation", h, seed=seed) for m in ALL_MODELS}
+    test_h = {m: load_model_predictions(m, task, split, "test", h, seed=seed) for m in ALL_MODELS}
     if any(d.empty for d in val_h.values()) or any(d.empty for d in test_h.values()):
         return None, None
     val_h = aligned(val_h)
@@ -1417,7 +1519,7 @@ def process(task, split, horizon, outdir):
     hs_list = _horizons_for_task(task) if horizon == "combined" else [int(horizon)]
     per_h_data: dict[int, tuple[dict, dict, dict]] = {}
     for h in hs_list:
-        vh, th = _load_calibrated_horizon_pair(task, split, h)
+        vh, th = _load_calibrated_horizon_pair(task, split, h, seed=None)
         if vh is None or th is None:
             continue
         tune_h = vh if THRESHOLD_TUNING_SET == "validation" else th
@@ -1430,6 +1532,28 @@ def process(task, split, horizon, outdir):
     if not per_h_data:
         print(f"[SKIP] missing predictions for {split}/{hs}")
         return None, None
+
+    # Optional multi-seed evaluation: load calibrated (val, test) per seed for 5-run CIs & paired t-tests
+    use_multi_seed = bool(SEEDS and len(SEEDS) >= 2)
+    per_seed_h_data: dict[int, dict[int, tuple[dict, dict, dict]]] = {}
+    if use_multi_seed:
+        for s in SEEDS:
+            s_data: dict[int, tuple[dict, dict, dict]] = {}
+            for h in per_h_data:
+                vh_s, th_s = _load_calibrated_horizon_pair(task, split, h, seed=s)
+                if vh_s is None or th_s is None:
+                    continue
+                tune_s = vh_s if THRESHOLD_TUNING_SET == "validation" else th_s
+                glob_s = (
+                    {m: threshold(tune_s[m], 0, 9999, f"{m}@{h}d_s{s}", task=task) for m in ALL_MODELS}
+                    if THRESHOLD_MODE == "global" else {}
+                )
+                s_data[h] = (vh_s, th_s, glob_s)
+            if s_data:
+                per_seed_h_data[s] = s_data
+        if len(per_seed_h_data) < 2:
+            print(f"[WARN] {split}/{hs}: fewer than 2 seed runs found ({len(per_seed_h_data)}); falling back to bootstrap.")
+            use_multi_seed = False
 
     results = {}
     cache = {}
@@ -1465,46 +1589,114 @@ def process(task, split, horizon, outdir):
             payload[f"{w}_is_empty"] = np.array(True)
             continue
 
-        # Build ONE shared patient-cluster bootstrap over unique patients in this window
-        all_win_pids = np.unique(np.concatenate([s["patient_id"].astype(str).to_numpy() for s, _ in h_slices.values()]))
-        pid_to_cluster = {pid: idx for idx, pid in enumerate(all_win_pids)}
-        n_clusters = len(all_win_pids)
-        rng = np.random.default_rng(42)
-        if n_clusters > 1:
-            cluster_boot = rng.integers(0, n_clusters, size=(N_BOOTSTRAP, n_clusters))
-            cluster_counts = vectorized_bootstrap_counts(cluster_boot, n_clusters)
-        else:
-            cluster_counts = None
-
-        counts_by_h = {}
-        joint_valid_mask = np.ones(N_BOOTSTRAP, dtype=bool)
-        for h, (sub_h, _) in h_slices.items():
-            y_h = sub_h["y_true"].to_numpy(dtype=np.float64)
-            if cluster_counts is not None:
-                inv_h = np.array([pid_to_cluster[p] for p in sub_h["patient_id"].astype(str)], dtype=np.int64)
-                c_h = cluster_counts[:, inv_h]
-            else:
-                c_h = vectorized_bootstrap_counts(rng.integers(0, len(y_h), size=(N_BOOTSTRAP, len(y_h))), len(y_h))
-            pos_b = c_h @ y_h
-            tot_b = np.sum(c_h, axis=1)
-            counts_by_h[h] = c_h
-            joint_valid_mask &= (pos_b > 0) & (pos_b < tot_b)
-
-        # Compute per-horizon point estimates & bootstrap arrays, then equal-weight macro-average across horizons
         model_points: dict[str, dict[str, float]] = {}
         model_boots: dict[str, dict[str, np.ndarray]] = {}
-        for m in ALL_MODELS:
-            pts_per_h = []
-            boots_per_h = []
-            for h, (sub_h, ts_h) in h_slices.items():
-                pts_h, b_h = _compute_slice_points_and_boots(sub_h, m, ts_h[m], counts_by_h[h][joint_valid_mask])
-                pts_per_h.append(pts_h)
-                boots_per_h.append(b_h)
-            model_points[m] = {k: float(np.mean([p[k] for p in pts_per_h])) for k in kinds}
-            model_boots[m] = {
-                k: (np.mean(np.stack([b[k] for b in boots_per_h], axis=0), axis=0) if boots_per_h[0][k].size else np.empty(0))
-                for k in kinds
-            }
+        model_ci: dict[str, dict[str, tuple[float, float]]] = {}
+
+        if use_multi_seed:
+            from scipy import stats as scipy_stats
+            # Compute per-seed macro-averaged metrics across horizons
+            seed_vals: dict[str, dict[str, list[float]]] = {m: {k: [] for k in kinds} for m in ALL_MODELS}
+            for s, s_data in sorted(per_seed_h_data.items()):
+                s_h_slices: dict[int, tuple[pd.DataFrame, dict[str, float]]] = {}
+                for h in h_slices:
+                    if h not in s_data:
+                        continue
+                    vh_s, th_s, glob_s = s_data[h]
+                    sub_hs = (
+                        _filter_clinical_window(th_s[PROPOSED_MODEL], lo, hi, task=task)[
+                            ["patient_id", "time_step", "horizon", "y_true", "y_prob"]
+                        ].rename(columns={"y_prob": f"y_prob_{PROPOSED_MODEL}"})
+                    )
+                    for m in CONTENDER_MODELS:
+                        xs = (
+                            _filter_clinical_window(th_s[m], lo, hi, task=task)[
+                                ["patient_id", "time_step", "horizon", "y_prob"]
+                            ].rename(columns={"y_prob": f"y_prob_{m}"})
+                        )
+                        sub_hs = sub_hs.merge(xs, on=["patient_id", "time_step", "horizon"], how="inner")
+                    if sub_hs.empty or sub_hs.y_true.nunique() != 2:
+                        continue
+                    tune_s = vh_s if THRESHOLD_TUNING_SET == "validation" else th_s
+                    ts_hs = {
+                        m: (glob_s[m] if THRESHOLD_MODE == "global" else threshold(tune_s[m], lo, hi, f"{m}@{h}d_s{s}", task=task))
+                        for m in ALL_MODELS
+                    }
+                    s_h_slices[h] = (sub_hs, ts_hs)
+                if not s_h_slices:
+                    continue
+                for m in ALL_MODELS:
+                    per_h_m = []
+                    for h, (sub_hs, ts_hs) in s_h_slices.items():
+                        y_hs = sub_hs["y_true"].to_numpy(dtype=np.float64)
+                        p_hs = sub_hs[f"y_prob_{m}"].to_numpy(dtype=np.float64)
+                        t_hs = ts_hs[m]
+                        per_h_m.append({k: float(metric(y_hs, p_hs, t_hs, k)) for k in kinds})
+                    for k in kinds:
+                        seed_vals[m][k].append(float(np.mean([d[k] for d in per_h_m])))
+
+            for m in ALL_MODELS:
+                model_points[m] = {}
+                model_boots[m] = {}
+                model_ci[m] = {}
+                for k in kinds:
+                    arr = np.asarray(seed_vals[m][k], dtype=np.float64)
+                    arr = arr[np.isfinite(arr)]
+                    model_boots[m][k] = arr
+                    if arr.size >= 2:
+                        pe = float(np.mean(arr))
+                        se = float(np.std(arr, ddof=1) / np.sqrt(arr.size))
+                        t_crit = float(scipy_stats.t.ppf(0.975, df=arr.size - 1))
+                        low = max(0.0, pe - t_crit * se)
+                        high = min(1.0, pe + t_crit * se)
+                        model_points[m][k] = pe
+                        model_ci[m][k] = (low, high)
+                    elif arr.size == 1:
+                        pe = float(arr[0])
+                        model_points[m][k] = pe
+                        model_ci[m][k] = (pe, pe)
+                    else:
+                        model_points[m][k] = np.nan
+                        model_ci[m][k] = (np.nan, np.nan)
+        else:
+            # Build ONE shared patient-cluster bootstrap over unique patients in this window
+            all_win_pids = np.unique(np.concatenate([s["patient_id"].astype(str).to_numpy() for s, _ in h_slices.values()]))
+            pid_to_cluster = {pid: idx for idx, pid in enumerate(all_win_pids)}
+            n_clusters = len(all_win_pids)
+            rng = np.random.default_rng(42)
+            if n_clusters > 1:
+                cluster_boot = rng.integers(0, n_clusters, size=(N_BOOTSTRAP, n_clusters))
+                cluster_counts = vectorized_bootstrap_counts(cluster_boot, n_clusters)
+            else:
+                cluster_counts = None
+
+            counts_by_h = {}
+            joint_valid_mask = np.ones(N_BOOTSTRAP, dtype=bool)
+            for h, (sub_h, _) in h_slices.items():
+                y_h = sub_h["y_true"].to_numpy(dtype=np.float64)
+                if cluster_counts is not None:
+                    inv_h = np.array([pid_to_cluster[p] for p in sub_h["patient_id"].astype(str)], dtype=np.int64)
+                    c_h = cluster_counts[:, inv_h]
+                else:
+                    c_h = vectorized_bootstrap_counts(rng.integers(0, len(y_h), size=(N_BOOTSTRAP, len(y_h))), len(y_h))
+                pos_b = c_h @ y_h
+                tot_b = np.sum(c_h, axis=1)
+                counts_by_h[h] = c_h
+                joint_valid_mask &= (pos_b > 0) & (pos_b < tot_b)
+
+            # Compute per-horizon point estimates & bootstrap arrays, then equal-weight macro-average across horizons
+            for m in ALL_MODELS:
+                pts_per_h = []
+                boots_per_h = []
+                for h, (sub_h, ts_h) in h_slices.items():
+                    pts_h, b_h = _compute_slice_points_and_boots(sub_h, m, ts_h[m], counts_by_h[h][joint_valid_mask])
+                    pts_per_h.append(pts_h)
+                    boots_per_h.append(b_h)
+                model_points[m] = {k: float(np.mean([p[k] for p in pts_per_h])) for k in kinds}
+                model_boots[m] = {
+                    k: (np.mean(np.stack([b[k] for b in boots_per_h], axis=0), axis=0) if boots_per_h[0][k].size else np.empty(0))
+                    for k in kinds
+                }
 
         # Stack per-horizon slices (each carrying its own per-horizon threshold for McNemar & curve plotting)
         stacked_parts = []
@@ -1523,12 +1715,24 @@ def process(task, split, horizon, outdir):
 
         for m in CONTENDER_MODELS:
             disp = MODEL_DISPLAY_MAP[m]
-            # 1) Threshold-free PR-AUC paired patient-cluster bootstrap test
-            p_pr = _two_sided_paired_boot_pvalue(model_boots[PROPOSED_MODEL]["PR-AUC"], model_boots[m]["PR-AUC"])
+            # 1) Threshold-free PR-AUC test (paired t-test across seeds in multi-seed mode, else cluster bootstrap)
+            if use_multi_seed:
+                from scipy import stats as scipy_stats
+                v_prop = model_boots[PROPOSED_MODEL]["PR-AUC"]
+                v_cont = model_boots[m]["PR-AUC"]
+                if v_prop.size >= 2 and v_prop.size == v_cont.size:
+                    if np.allclose(v_prop, v_cont):
+                        p_pr = 1.0
+                    else:
+                        p_pr = float(scipy_stats.ttest_rel(v_prop, v_cont).pvalue)
+                else:
+                    p_pr = np.nan
+            else:
+                p_pr = _two_sided_paired_boot_pvalue(model_boots[PROPOSED_MODEL]["PR-AUC"], model_boots[m]["PR-AUC"])
             tf_pr, b_pr = model_points[PROPOSED_MODEL]["PR-AUC"], model_points[m]["PR-AUC"]
             pr_winner = "NaN" if pd.isna(p_pr) else ("Tie" if (p_pr >= 0.05 or tf_pr == b_pr) else (PROPOSED_DISP if tf_pr > b_pr else disp))
 
-            # 2) Threshold-based Clustered McNemar test (evaluated at per-horizon 80%-recall thresholds)
+            # 2) Threshold-based Clustered McNemar test (evaluated at per-horizon 80%-recall thresholds on canonical/best seed)
             tfc = sub[f"y_pred_{PROPOSED_MODEL}"].to_numpy() == y_stack
             bc = sub[f"y_pred_{m}"].to_numpy() == y_stack
             n10 = int(np.sum(tfc & ~bc))
@@ -1555,12 +1759,16 @@ def process(task, split, horizon, outdir):
             rec[head_lbl] = ""
             for m in ALL_MODELS:
                 pe = model_points[m][metric_prefix]
-                b_vec = model_boots[m][metric_prefix]
-                if b_vec.size > 0:
-                    low, high = (float(x) for x in np.percentile(b_vec, [2.5, 97.5]))
-                    text = f"{pe:.2f} ({low:.2f}-{high:.2f})"
+                if use_multi_seed:
+                    low, high = model_ci[m][metric_prefix]
+                    text = f"{pe:.2f} ({low:.2f}-{high:.2f})" if not pd.isna(low) else f"{pe:.2f} (NaN-NaN)"
                 else:
-                    low, high, text = pe, pe, f"{pe:.2f} (NaN-NaN)"
+                    b_vec = model_boots[m][metric_prefix]
+                    if b_vec.size > 0:
+                        low, high = (float(x) for x in np.percentile(b_vec, [2.5, 97.5]))
+                        text = f"{pe:.2f} ({low:.2f}-{high:.2f})"
+                    else:
+                        low, high, text = pe, pe, f"{pe:.2f} (NaN-NaN)"
                 raw_estimates[m] = pe
                 string_outputs[m] = text
                 payload[f"{w}_{m}_{metric_prefix}_pe"] = pe

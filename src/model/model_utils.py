@@ -342,6 +342,7 @@ class WeightedCELoss(nn.Module):
     def __init__(
         self,
         class_weights: list | torch.Tensor = None,
+        head_weights: list | torch.Tensor = None,
         reduction: str = "mean",
     ):
         super().__init__()
@@ -351,6 +352,12 @@ class WeightedCELoss(nn.Module):
             self.register_buffer("pos_weight", class_weights)
         else:
             self.pos_weight = None
+        if head_weights is not None:
+            if isinstance(head_weights, list):
+                head_weights = torch.tensor(head_weights, dtype=torch.float32)
+            self.register_buffer("head_weights", head_weights.float())
+        else:
+            self.head_weights = None
             
         self.reduction = reduction
 
@@ -379,10 +386,13 @@ class WeightedCELoss(nn.Module):
             reduction="none"
         )
 
-        # Apply mask (and optional unbiased sample weights)
+        # Apply mask (and optional unbiased sample weights + per-head prevalence balance weights)
         eff_mask = valid_mask
         if sample_weight is not None:
             eff_mask = eff_mask * sample_weight.to(device=loss.device, dtype=loss.dtype)
+        if self.head_weights is not None:
+            hw = self.head_weights.to(device=loss.device, dtype=loss.dtype).view(1, -1)
+            eff_mask = eff_mask * hw
         loss = loss * eff_mask
 
         # Reduction
@@ -499,12 +509,24 @@ def compute_loss_args(
     dampened_weights = [min(w, max_weight) for w in dampened_weights]
     raw_ratios = [min(r, max_weight ** 2) for r in raw_ratios]
 
+    # Head-level inverse-sqrt prevalence balance (mean=1.0, clipped to [0.5, 4.0]):
+    # keeps every head's BCE strictly proper (unbiased odds) while equalizing gradient scale
+    # between abundant heads (Bacteria) and rare heads (CMV, BKPyV, Clostridium, Candida).
+    pos_rates = [max(p, 1) / max(p + n, 1) for p, n in zip(pos_counts, neg_counts)]
+    raw_hw = np.array([1.0 / np.sqrt(pr) for pr in pos_rates], dtype=np.float64)
+    raw_hw = raw_hw / max(float(np.mean(raw_hw)), 1e-8)
+    raw_hw = np.clip(raw_hw, 0.5, 4.0)
+    head_weights = (raw_hw / max(float(np.mean(raw_hw)), 1e-8)).tolist()
+
     return {
         # Used by focal loss / poly1 (dampened to avoid exploding gradients)
         "alpha": torch.tensor(dampened_weights, dtype=torch.float),
         
         # Used by WeightedBCE
         "class_weights": torch.tensor(raw_ratios, dtype=torch.float),
+
+        # Used by task_balanced_ce (strictly proper per-head BCE with balanced task gradient scale)
+        "head_weights": torch.tensor(head_weights, dtype=torch.float),
         
         "gamma": 2.0, 
         "epsilon": 1.0,
@@ -524,11 +546,18 @@ def make_loss_func(loss_name: str, loss_args: dict = None):
         # loss_cls = nn.BCEWithLogitsLoss
         loss_cls = WeightedCELoss
         loss_args["class_weights"] = None  # equivalent to classic CE loss
+        loss_args["head_weights"] = None
+    elif loss_name == "task_balanced_ce":
+        loss_cls = WeightedCELoss
+        loss_args["class_weights"] = None  # strictly proper per-head BCE (unbiased odds)
+        loss_args["head_weights"] = loss_args.get("head_weights")
     elif loss_name == "dampened_ce":
         loss_cls = WeightedCELoss
         loss_args["class_weights"] = loss_args.get("alpha")
+        loss_args["head_weights"] = None
     elif loss_name == "weighted_ce":
         loss_cls = WeightedCELoss
+        loss_args["head_weights"] = None
     elif loss_name == "focal":
         loss_cls = FocalLoss
     elif loss_name in ["poly1", "poly"]:

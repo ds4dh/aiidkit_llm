@@ -4,6 +4,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import os
 import argparse
+import fnmatch
 import yaml
 import json
 import numpy as np
@@ -56,6 +57,8 @@ def parse_args():
     parser.add_argument("--overrides", "-o", action="append", default=[], help="Overrides config (JSON string or key=value).")
     parser.add_argument("--tasks", "-t", nargs="+", default=[], help="Comma- or space-separated prediction_tasks keys to run.")
     parser.add_argument("--models", "-m", nargs="+", default=[], help="Comma- or space-separated model_types to run.")
+    parser.add_argument("--seeds", type=int, nargs="+", default=[], help="Optional list of random seeds for multi-run training (writes into output_dir/seeds/seed_<seed>/).")
+    parser.add_argument("--reuse-best-params", action="store_true", help="Load best_params.json from output_dir instead of running Optuna (ideal for multi-seed runs).")
     return parser.parse_args()
 
 
@@ -131,9 +134,11 @@ def main():
                         test_fups=train_fups_list,  # same fups as for training set!
                         horizon=horizon,
                         train_data_augment=train_data_augment,
-                        use_optuna=(not args.fixed_hp),
+                        use_optuna=(not args.fixed_hp) and (not args.reuse_best_params),
                         model_type=model_type,
                         model_config=model_config,
+                        seeds=args.seeds,
+                        reuse_best_params=args.reuse_best_params,
                     )
 
             # Plotting results
@@ -186,7 +191,12 @@ def _load_cached_split_frame(
     )
     if full_df is None or full_df.empty:
         return None, []
-    feats = [c for c in full_df.columns if c not in base_ignore_cols and c != "__fup__" and not c.startswith("label_")]
+    feats = [
+        c for c in full_df.columns
+        if c != "__fup__"
+        and not c.startswith("label_")
+        and not any(fnmatch.fnmatch(c, pat) for pat in base_ignore_cols)
+    ]
     _SPLIT_FRAME_CACHE[cache_key] = (full_df, feats)
     return full_df, feats
 
@@ -248,56 +258,18 @@ def train_model_run(
     use_optuna: bool,
     model_type: str,
     model_config: dict,
+    seeds: list[int] | None = None,
+    reuse_best_params: bool = False,
 ):
     """
     Trains one model using aggregated training data, evaluates on stratified test sets.
+    When `seeds` is provided, runs one independent training/evaluation per seed into
+    `output_dir/seeds/seed_<seed>/` (varying landmark sampling, undersampling, and model seed).
     """
     label_key = f"label_{task_key}_{horizon:04d}d"
     ignore_cols = set(cfg['ignore_columns'] + [label_key])
 
-    # Load training data (dynamic random landmarks when train_data_augment == "random", else fixed FUP grid)
-    tr_landmark_mode = "random_landmark" if train_data_augment == "random" else "fixed_grid"
-    tr_stride = int(cfg.get("random_landmark_stride_days", 30))
-    tr_max_fup = int(cfg.get("random_landmark_max_fup", 3600))
-    tr_seed = int(cfg.get("random_landmark_seed", 1234))
-    if tr_landmark_mode == "random_landmark":
-        print(f"Materializing dynamic random-landmark training data (stride={tr_stride}d, max_fup={tr_max_fup}d)...")
-    else:
-        print(f"Loading training data from {len(train_fups)} FUPs...")
-    X_train, y_train, features, _ = load_combined_data(
-        data_root, train_fups, "train.parquet",
-        label_key, ignore_cols, enforced_features=None,
-        landmark_mode=tr_landmark_mode,
-        random_stride_days=tr_stride,
-        random_max_fup=tr_max_fup,
-        random_seed=tr_seed,
-    )
-    if X_train is None or len(X_train) == 0:
-        print("Training set empty. Skipping.")
-        return
-
-    # Load validation data
-    X_val, y_val, _, _ = load_combined_data(
-        data_root, valid_fups, "validation.parquet",
-        label_key, ignore_cols, enforced_features=features,
-    )
-    if X_val is None:
-        print("Validation set empty. Skipping.")
-        return
-
-    # Rare (task, horizon) combinations (e.g. fungal groups at 30 days) can
-    # leave too few events to tune or fit: the pipeline then degenerates, emits
-    # nan probabilities and fails EVERY Optuna trial ('The value nan is not
-    # acceptable'), crashing the run with 'No trials are completed yet'.
-    # Skip such combinations gracefully instead.
-    n_pos_train = int(np.sum(y_train == 1))
-    n_pos_val = int(np.sum(y_val == 1))
-    if n_pos_train < MIN_TRAIN_POSITIVES or n_pos_val < 1:
-        print(f"[SKIP] {task_key} @ {horizon}d: too few events to fit a baseline "
-              f"({n_pos_train} positives in train, {n_pos_val} in validation).")
-        return
-
-    # Setup output directory
+    # Setup canonical output directory
     hrz_str = f"{horizon:04d}"
     if train_data_augment == "none":
         fut_str = format_fup_string(train_fups)
@@ -306,63 +278,114 @@ def train_model_run(
     fuv_str = format_fup_string(valid_fups)
     task_subdir = f"hrz({hrz_str})_fut({fut_str})_fuv({fuv_str})"
     result_dir = Path(cfg['result_dir']) / cfg['data_split_type']
-    output_dir = result_dir / model_type / task_key / task_subdir
-    output_dir.mkdir(parents=True, exist_ok=True)
+    canonical_output_dir = result_dir / model_type / task_key / task_subdir
+    canonical_output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Train
+    # Load reused Optuna params once if requested
+    reused_params = None
+    if reuse_best_params:
+        bp_path = canonical_output_dir / "best_params.json"
+        if not bp_path.exists():
+            print(f"[SKIP] {task_key} @ {horizon}d ({model_type}): missing {bp_path}")
+            return
+        with open(bp_path, "r") as f:
+            reused_params = json.load(f)
+
+    run_seeds = list(seeds) if seeds else [int(cfg.get("random_landmark_seed", 1234))]
+    is_multi_seed = bool(seeds)
+
+    tr_landmark_mode = "random_landmark" if train_data_augment == "random" else "fixed_grid"
+    tr_stride = int(cfg.get("random_landmark_stride_days", 30))
+    tr_max_fup = int(cfg.get("random_landmark_max_fup", 3600))
+
     store = get_dynamic_classic_ml_store(data_root)
     categorical_names = set(store.manifest.get("categorical_mappings", {}).keys())
+    all_possible_fups = scan_all_fups(data_root)
 
     target_us_ratio = None
     inv_tusr = cfg.get('target_undersampling_ratio')
-    if inv_tusr is not None: 
+    if inv_tusr is not None:
         target_us_ratio = 1.0 / inv_tusr
 
-    if use_optuna:
-        trainer = OptunaTrainer(
-            model_type=model_type,
-            optuna_config=model_config.get('optuna_params', {}),
-            n_trials=model_config.get('n_optuna_trials', 50),
-            output_dir=output_dir,
-            target_ratio=target_us_ratio,
-            feature_names=features,
-            categorical_names=categorical_names,
-        )
-        trainer.optimize_and_train(X_train, y_train, X_val, y_val)
-    else:
-        base_params = {k: v for k, v in model_config.get('optuna_params', {}).items() if not isinstance(v, list)}
-        final_params = {**base_params, **model_config.get('fixed_params', {})}
-        trainer = BaselineTrainer(
-            model_type=model_type,
-            model_params=final_params,
-            output_dir=output_dir,
-            target_ratio=target_us_ratio,
-            feature_names=features,
-            categorical_names=categorical_names,
-        )
-        trainer.train(X_train, y_train)
-    
-    # Initialize custom clinical evaluation pipelines 
     evaluator = CustomEvaluator(
-        do_clustering=False, 
-        label_names=[label_key], 
-        early_stopping_metric="roc_auc"
+        do_clustering=False,
+        label_names=[label_key],
+        early_stopping_metric="roc_auc",
     )
-    
-    # Automatically scan data split root directories for all available follow-up tracking milestones
-    all_possible_fups = scan_all_fups(data_root)
-    
-    # Launch final dynamic head-to-head testing run
-    test_classic_ml_model(
-        trainer=trainer,
-        data_root=data_root,
-        all_possible_fups=all_possible_fups,
-        label_key=label_key,
-        ignore_cols=ignore_cols,
-        features=features,
-        evaluator=evaluator,
-        output_dir=output_dir
-    )
+
+    for seed in run_seeds:
+        output_dir = (canonical_output_dir / "seeds" / f"seed_{seed}") if is_multi_seed else canonical_output_dir
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        if tr_landmark_mode == "random_landmark":
+            print(f"Materializing dynamic random-landmark training data (stride={tr_stride}d, max_fup={tr_max_fup}d, seed={seed})...")
+        else:
+            print(f"Loading training data from {len(train_fups)} FUPs (seed={seed})...")
+        X_train, y_train, features, _ = load_combined_data(
+            data_root, train_fups, "train.parquet",
+            label_key, ignore_cols, enforced_features=None,
+            landmark_mode=tr_landmark_mode,
+            random_stride_days=tr_stride,
+            random_max_fup=tr_max_fup,
+            random_seed=seed,
+        )
+        if X_train is None or len(X_train) == 0:
+            print("Training set empty. Skipping.")
+            return
+
+        X_val, y_val, _, _ = load_combined_data(
+            data_root, valid_fups, "validation.parquet",
+            label_key, ignore_cols, enforced_features=features,
+        )
+        if X_val is None:
+            print("Validation set empty. Skipping.")
+            return
+
+        n_pos_train = int(np.sum(y_train == 1))
+        n_pos_val = int(np.sum(y_val == 1))
+        if n_pos_train < MIN_TRAIN_POSITIVES or n_pos_val < 1:
+            print(f"[SKIP] {task_key} @ {horizon}d (seed={seed}): too few events to fit a baseline "
+                  f"({n_pos_train} positives in train, {n_pos_val} in validation).")
+            continue
+
+        if use_optuna:
+            trainer = OptunaTrainer(
+                model_type=model_type,
+                optuna_config=model_config.get('optuna_params', {}),
+                n_trials=model_config.get('n_optuna_trials', 50),
+                output_dir=output_dir,
+                target_ratio=target_us_ratio,
+                feature_names=features,
+                categorical_names=categorical_names,
+            )
+            trainer.optimize_and_train(X_train, y_train, X_val, y_val)
+        else:
+            if reused_params is not None:
+                final_params = dict(reused_params)
+            else:
+                base_params = {k: v for k, v in model_config.get('optuna_params', {}).items() if not isinstance(v, list)}
+                final_params = {**base_params, **model_config.get('fixed_params', {})}
+            final_params["random_state"] = int(seed)
+            trainer = BaselineTrainer(
+                model_type=model_type,
+                model_params=final_params,
+                output_dir=output_dir,
+                target_ratio=target_us_ratio,
+                feature_names=features,
+                categorical_names=categorical_names,
+            )
+            trainer.train(X_train, y_train)
+
+        test_classic_ml_model(
+            trainer=trainer,
+            data_root=data_root,
+            all_possible_fups=all_possible_fups,
+            label_key=label_key,
+            ignore_cols=ignore_cols,
+            features=features,
+            evaluator=evaluator,
+            output_dir=output_dir,
+        )
     
 
 # ================
@@ -718,7 +741,8 @@ def build_model_pipeline(
             current_ratio = n_pos / n_neg
             if current_ratio < target_ratio:
                 # print(f"   [Balancing] Current: {current_ratio:.3f} < Target: {target_ratio}")
-                sampler = RandomUnderSampler(sampling_strategy=target_ratio, random_state=42)
+                us_seed = int(model_params.get('random_state', 42))
+                sampler = RandomUnderSampler(sampling_strategy=target_ratio, random_state=us_seed)
                 steps.append(('sampler', sampler))
     
     # Add model

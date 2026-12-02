@@ -22,11 +22,23 @@ ALLOWED_RUN_METADATA_KEYS: tuple[str, ...] = (
     "tasks",
     "horizons",
     "task_horizons",
+    "head_pairs",
     "label_keys",
+    "value_embedding",
     "use_numerical_embedding",
+    "use_static_conditioning",
     "enforce_monotonicity",
     "architecture_type",
 )
+
+
+def detect_static_conditioning(run_meta: dict[str, Any] | None) -> bool:
+    """Return True if a checkpoint uses StaticContextEncoder (FiLM static conditioning)."""
+    if not isinstance(run_meta, dict):
+        return False
+    if run_meta.get("use_static_conditioning") is not None:
+        return bool(run_meta["use_static_conditioning"])
+    return "stcond" in str(run_meta.get("value_embedding", "")).lower()
 
 
 def sanitize_run_metadata(run_meta: dict[str, Any] | None) -> dict[str, Any]:
@@ -41,12 +53,15 @@ def sanitize_run_metadata(run_meta: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def serialize_bin_intervals(bin_intervals: dict[str, Any]) -> dict[str, dict[str, list[float]]]:
-    """Convert `dict[str, pd.IntervalIndex]` (or plain interval dict) into JSON-serializable bounds."""
+    """Convert `dict[str, pd.IntervalIndex]` (or v4.0 manifest / plain interval dict) into JSON-serializable bounds."""
     serialized: dict[str, dict[str, list[float]]] = {}
     for attr, iv in (bin_intervals or {}).items():
         if isinstance(iv, dict) and "left" in iv and "right" in iv:
             lefts = [float(x) for x in iv["left"]]
             rights = [float(x) for x in iv["right"]]
+        elif isinstance(iv, dict) and "lefts" in iv and "rights" in iv:
+            lefts = [float(x) for x in iv["lefts"]]
+            rights = [float(x) for x in iv["rights"]]
         else:
             lefts = [float(x) for x in np.asarray(iv.left, dtype=np.float64)]
             rights = [float(x) for x in np.asarray(iv.right, dtype=np.float64)]
@@ -146,6 +161,9 @@ def compute_bin_bounds(bin_intervals: dict[str, Any] | None) -> dict[str, tuple]
         if isinstance(iv, dict) and "left" in iv and "right" in iv:
             lefts = np.asarray(iv["left"], dtype=np.float64)
             rights = np.asarray(iv["right"], dtype=np.float64)
+        elif isinstance(iv, dict) and "lefts" in iv and "rights" in iv:
+            lefts = np.asarray(iv["lefts"], dtype=np.float64)
+            rights = np.asarray(iv["rights"], dtype=np.float64)
         else:
             lefts = np.asarray(iv.left, dtype=np.float64)
             rights = np.asarray(iv.right, dtype=np.float64)
@@ -365,6 +383,11 @@ def build_vocabulary_concept_bank(
     concepts: list[dict[str, Any]] = []
     samples: list[dict[str, Any]] = []
 
+    use_static_cond = bool(
+        hasattr(model, "patient_embedder")
+        and getattr(model.patient_embedder, "use_static_conditioning", False)
+    )
+
     # Sample 0 & 1: neutral reference sequences at t=0 (static) and t=30 (recent)
     for ref_t in (0.0, 30.0):
         ref_sample = {
@@ -375,6 +398,11 @@ def build_vocabulary_concept_bank(
             "days_since_tpx": np.array([ref_t], dtype=np.float32),
             "split": "test",
         }
+        if use_static_cond:
+            ref_sample["static_entity_id"] = np.array([0], dtype=np.int64)
+            ref_sample["static_attribute_id"] = np.array([0], dtype=np.int64)
+            ref_sample["static_value_id"] = np.array([0], dtype=np.int64)
+            ref_sample["static_value_num"] = np.array([np.nan], dtype=np.float32)
         for lk in collator.label_keys:
             ref_sample[lk] = 0.0
         samples.append(ref_sample)
@@ -400,14 +428,33 @@ def build_vocabulary_concept_bank(
                     eav_mappings=eav_mappings,
                     bin_bounds=bin_bounds,
                 )
-                sample = {
-                    "entity_id": np.array(proc["entity_id"][0], dtype=np.int64),
-                    "attribute_id": np.array(proc["attribute_id"][0], dtype=np.int64),
-                    "value_id": np.array(proc["value_id"][0], dtype=np.int64),
-                    "value_num": np.array(proc["value_num"][0], dtype=np.float32),
-                    "days_since_tpx": np.array(proc["days_since_tpx"][0], dtype=np.float32),
-                    "split": "test",
-                }
+                if use_static_cond and is_static:
+                    sample = {
+                        "entity_id": np.array([0], dtype=np.int64),
+                        "attribute_id": np.array([0], dtype=np.int64),
+                        "value_id": np.array([0], dtype=np.int64),
+                        "value_num": np.array([np.nan], dtype=np.float32),
+                        "days_since_tpx": np.array([0.0], dtype=np.float32),
+                        "static_entity_id": np.array(proc["entity_id"][0], dtype=np.int64),
+                        "static_attribute_id": np.array(proc["attribute_id"][0], dtype=np.int64),
+                        "static_value_id": np.array(proc["value_id"][0], dtype=np.int64),
+                        "static_value_num": np.array(proc["value_num"][0], dtype=np.float32),
+                        "split": "test",
+                    }
+                else:
+                    sample = {
+                        "entity_id": np.array(proc["entity_id"][0], dtype=np.int64),
+                        "attribute_id": np.array(proc["attribute_id"][0], dtype=np.int64),
+                        "value_id": np.array(proc["value_id"][0], dtype=np.int64),
+                        "value_num": np.array(proc["value_num"][0], dtype=np.float32),
+                        "days_since_tpx": np.array(proc["days_since_tpx"][0], dtype=np.float32),
+                        "split": "test",
+                    }
+                    if use_static_cond:
+                        sample["static_entity_id"] = np.array([0], dtype=np.int64)
+                        sample["static_attribute_id"] = np.array([0], dtype=np.int64)
+                        sample["static_value_id"] = np.array([0], dtype=np.int64)
+                        sample["static_value_num"] = np.array([np.nan], dtype=np.float32)
                 for lk in collator.label_keys:
                     sample[lk] = 0.0
                 concepts.append({

@@ -14,6 +14,7 @@ results
 results*
 data
 data*
+data_pipeline
 logs
 scratch
 configs

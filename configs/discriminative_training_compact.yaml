@@ -54,6 +54,22 @@ prediction_tasks:
     ]
     fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600]
     horizons: [[30, 60, 90]]
+  multitask_viruses:
+    tasks: [
+      infection_virus,
+      infection_grp_herpes_viruses,
+      infection_grp_cmv,
+      infection_grp_bkpyv,
+    ]
+    fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600]
+    horizons: [[30, 60, 90]]
+  multitask_fungi:
+    tasks: [
+      infection_fungi,
+      infection_grp_candida,
+    ]
+    fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600]
+    horizons: [[30, 60, 90]]
   multitask_bv:
     tasks: [
       infection_bacteria,

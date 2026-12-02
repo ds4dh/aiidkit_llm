@@ -31,10 +31,10 @@ from src.tasks import (
 )
 
 # =============================================================================
-# SPECIALIST MULTI-TASK DOMAIN SUITE (B_CAT_MT — 5 Specialist Models)
+# MULTI-TASK DOMAIN SUITE (t-EAV-Transformer v4.0, Temporal Split)
 # =============================================================================
 
-_DEFAULT_FINETUNING_ROOT = _ROOT / "results/transformer/random_split/e00-a15-v60_raw/finetuning"
+_DEFAULT_FINETUNING_ROOT = _ROOT / "results/transformer/temporal_split/optuna_pt_ft_c8x384_raw_stcond/finetuning"
 FINETUNING_ROOT: Path = (
     Path(os.environ["AIIDKIT_FINETUNING_ROOT"])
     if os.environ.get("AIIDKIT_FINETUNING_ROOT")
@@ -43,35 +43,19 @@ FINETUNING_ROOT: Path = (
 
 SPECIALIST_DOMAIN_DEFS: list[dict] = [
     {
-        "domain": "bacteria",
-        "label": "Bacterial Specialist",
-        "folder": "multitask_bacteria",
+        "domain": "infections",
+        "label": "t-EAV-Transformer (Acute Infections)",
+        "folder": "multitask_infections",
         "tasks": [
             "infection_bacteria",
             "infection_grp_enterobacterales",
             "infection_grp_gram_positive",
             "infection_grp_gn_nonfermenters",
             "infection_grp_clostridium",
-        ],
-        "horizons": list(ACUTE_HORIZONS),
-    },
-    {
-        "domain": "viruses",
-        "label": "Viral Specialist",
-        "folder": "multitask_viruses",
-        "tasks": [
             "infection_virus",
             "infection_grp_herpes_viruses",
             "infection_grp_cmv",
             "infection_grp_bkpyv",
-        ],
-        "horizons": list(ACUTE_HORIZONS),
-    },
-    {
-        "domain": "fungi",
-        "label": "Fungal Specialist",
-        "folder": "multitask_fungi",
-        "tasks": [
             "infection_fungi",
             "infection_grp_candida",
         ],
@@ -100,7 +84,7 @@ MODEL_PATH: Path | None = (
     else None
 )
 
-_DEFAULT_DATA_DIR = Path("/home/shares/ds4dh/aiidkit_project/data_new/processed/v3.9/teav/random_split")
+_DEFAULT_DATA_DIR = Path("/home/shares/ds4dh/aiidkit_project/data_new/processed/v4.0/teav/temporal_split")
 DATA_DIR: Path | None = (
     Path(os.environ["AIIDKIT_DATA_DIR"])
     if os.environ.get("AIIDKIT_DATA_DIR")
@@ -381,8 +365,8 @@ TASK: str = "infection_bacteria"
 AVAILABLE_TASKS: list[dict] = [
     {
         **item,
-        "domain": TASK_TO_DOMAIN.get(item["key"], "bacteria"),
-        "domain_label": DOMAIN_LABELS.get(TASK_TO_DOMAIN.get(item["key"], "bacteria"), "Specialist Model"),
+        "domain": TASK_TO_DOMAIN.get(item["key"], "infections"),
+        "domain_label": DOMAIN_LABELS.get(TASK_TO_DOMAIN.get(item["key"], "infections"), "t-EAV-Transformer"),
         "horizons": TASK_HORIZONS.get(item["key"], list(ACUTE_HORIZONS)),
     }
     for item in build_available_tasks_list(_ACTIVE_TASK_KEYS)
