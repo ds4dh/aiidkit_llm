@@ -47,7 +47,7 @@ def parse_args():
     )
     parser.add_argument("--config", "-c", type=str, default="configs/survival_training.yaml")
     parser.add_argument("--reset_weights", "-r", action="store_true", help="Whether to reset model weights before fine-tuning.")
-    parser.add_argument("--eval-only", "--eval_only", dest="eval_only", action="store_true",
+    parser.add_argument("--eval-only", dest="eval_only", action="store_true",
                         help="Skip training, load existing fine-tuned checkpoint from output_dir, and run full test_survival_model.")
     parser.add_argument("--silent", "-s", action="store_true", help="Disable wandb logging.")
     parser.add_argument("--optuna-json", "-J", action="append", default=[],

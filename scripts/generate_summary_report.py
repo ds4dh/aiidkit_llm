@@ -166,7 +166,7 @@ def main():
     parser = argparse.ArgumentParser(description="Generate Markdown summary report across models, tasks, and splits.")
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
     parser.add_argument("--run-id", type=str, default="e00-a15-v60")
-    parser.add_argument("--splits", nargs="+", default=SPLITS_DEFAULT)
+    parser.add_argument("--split", dest="splits", nargs="+", default=SPLITS_DEFAULT)
     parser.add_argument("--tasks", nargs="+", default=UNIFIED_TASKS)
     parser.add_argument("--horizons", type=int, nargs="+", default=UNIFIED_HORIZONS)
     parser.add_argument(

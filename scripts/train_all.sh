@@ -363,12 +363,6 @@ cd "$PROJECT_DIR"
 START_TS=$(date +%s)
 
 case "${JOB_STAGE}" in
-    prewarm)
-        run_py scripts/prewarm_caches.py \
-            -c "${FT_CONFIG}" \
-            --data-dir "${TEAV_DATA_DIR}" \
-            --splits "${JOB_SPLIT}"
-        ;;
     optuna_ft_worker)
         OPTUNA_TASKS_COMMA="${OPTUNA_TASKS_COLON//:/,}"
         EXTRA_OPT_FLAGS=()
@@ -469,7 +463,7 @@ case "${JOB_STAGE}" in
             --run-id "${ANALYSIS_RUN_ID}" \
             --proposed-model "${ANALYSIS_PROPOSED_MODEL}" \
             --contender-models "${CONTENDER_ARR[@]}" \
-            --splits "${SPLIT_ARR[@]}" \
+            --split "${SPLIT_ARR[@]}" \
             --threshold_mode "${COMPARISON_THRESHOLD_MODE}" \
             --target_recall "${COMPARISON_TARGET_RECALL}" \
             --workers "${COMPARISON_WORKERS}" \
@@ -478,7 +472,7 @@ case "${JOB_STAGE}" in
         if [ -z "${JOB_TASK:-}" ]; then
             run_py scripts/generate_summary_report.py \
                 --results-dir "${RESULTS_DIR}" \
-                --splits "${SPLIT_ARR[@]}"
+                --split "${SPLIT_ARR[@]}"
         fi
         ;;
     summary_report)
@@ -486,7 +480,7 @@ case "${JOB_STAGE}" in
         run_py scripts/generate_summary_report.py \
             --results-dir "${RESULTS_DIR}" \
             --run-id "${ANALYSIS_RUN_ID}" \
-            --splits "${SPLIT_ARR[@]}"
+            --split "${SPLIT_ARR[@]}"
         ;;
     survival_comp)
         run_py scripts/analysis_survival_comparison.py \
@@ -499,7 +493,7 @@ case "${JOB_STAGE}" in
         run_py --gpu scripts/analysis_interpretability.py \
             --data-dir "${TEAV_DATA_DIR}" \
             --config "${ANALYSIS_CONFIG}" \
-            --data-split-type "${JOB_SPLIT}" \
+            --split "${JOB_SPLIT}" \
             --results-dir "${RESULTS_DIR}" \
             --proposed-model "${ANALYSIS_PROPOSED_MODEL}" \
             --run-id "${ANALYSIS_RUN_ID}" \
@@ -510,7 +504,7 @@ case "${JOB_STAGE}" in
         run_py --gpu scripts/analysis_stratification.py \
             --data-dir "${TEAV_DATA_DIR}" \
             --config "${ANALYSIS_CONFIG}" \
-            --data-split-type "${JOB_SPLIT}" \
+            --split "${JOB_SPLIT}" \
             --results-dir "${RESULTS_DIR}" \
             --proposed-model "${STRATIFICATION_PROPOSED_MODEL}" \
             --run-id "${ANALYSIS_RUN_ID}" \

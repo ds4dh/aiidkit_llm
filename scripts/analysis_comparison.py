@@ -115,7 +115,7 @@ parser.add_argument(
     help="Directory containing all results.",
 )
 parser.add_argument(
-    "--splits", "--split",
+    "--split",
     dest="splits",
     nargs="+",
     default=["random_split", "temporal_split", "center_split"],
@@ -130,18 +130,11 @@ parser.add_argument(
          "Defaults to [30, 60, 90] for infections and [360, 720, 1800] for death/graft_loss.",
 )
 parser.add_argument(
-    "--n-repeats", "--n_repeats",
+    "--n-repeats",
     dest="n_repeats",
     type=int,
     default=1,
     help="Number of repeated runs (default: 1 = patient-cluster bootstrapping; >=2 uses seeds 1234..1234+N-1 for 95%% t-CIs and paired t-tests).",
-)
-parser.add_argument(
-    "--seeds",
-    type=int,
-    nargs="+",
-    default=None,
-    help="Optional explicit list of seeds (overrides --n-repeats).",
 )
 args = parser.parse_args()
 
@@ -151,11 +144,7 @@ TARGET_RECALL = TARGET_RECALL_INPUT / 100.0
 THRESHOLD_TUNING_SET = "validation"
 MAX_WORKERS = max(1, args.workers)
 RESULTS_DIR = Path(args.results_dir)
-SEEDS = (
-    list(args.seeds)
-    if args.seeds
-    else ([1234 + i for i in range(int(args.n_repeats))] if int(args.n_repeats) >= 2 else None)
-)
+SEEDS = [1234 + i for i in range(int(args.n_repeats))] if int(args.n_repeats) >= 2 else None
 
 
 # ================================================================================

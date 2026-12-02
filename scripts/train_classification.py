@@ -42,16 +42,16 @@ from scripts.script_utils import (
 def parse_args():
     parser = argparse.ArgumentParser(description="Fine-tune a model to predict future infections.")
     parser.add_argument("--config", "-c", type=str, default="configs/discriminative_training.yaml")
-    parser.add_argument("--split", "--data-split-type", dest="split", type=str, default=None,
+    parser.add_argument("--split", dest="split", type=str, default=None,
                         help="Override data_split_type (e.g. random_split, temporal_split, center_split).")
-    parser.add_argument("--n-repeats", "--n_repeats", dest="n_repeats", type=int, default=1,
+    parser.add_argument("--n-repeats", dest="n_repeats", type=int, default=1,
                         help="Number of repeated fine-tuning runs across consecutive seeds (default: 1). "
                              "When >1, saves runs into finetuning_seeds/seed_<seed>/ and automatically links the best validation model into finetuning/.")
     parser.add_argument("--reset_weights", "-r", action="store_true", help="Whether to reset model weights before fine-tuning.")
     parser.add_argument("--plot_only", "-p", action="store_true", help="Skip run and goes directly to the plot.")
-    parser.add_argument("--skip-test", "--skip_test", dest="skip_test", action="store_true",
+    parser.add_argument("--skip-test", dest="skip_test", action="store_true",
                         help="Skip full 121-FUP validation/test scoring and plots (fast validation-only scoring for Optuna trials).")
-    parser.add_argument("--eval-only", "--eval_only", dest="eval_only", action="store_true",
+    parser.add_argument("--eval-only", dest="eval_only", action="store_true",
                         help="Skip training, load existing fine-tuned checkpoint from output_dir, and run full test_model + plots.")
     parser.add_argument("--silent", "-s", action="store_true", help="Disable wandb logging.")
     parser.add_argument("--optuna-json", "-J", action="append", default=[],
@@ -752,10 +752,6 @@ def preprocess_logits_for_metrics(logits, labels):
     if isinstance(logits, tuple):
         return logits[0]  
     return logits
-
-
-# Backwards-compatible alias for legacy imports
-finetune_disciminative_model = finetune_discriminative_model
 
 
 if __name__ == "__main__":

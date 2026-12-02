@@ -50,17 +50,17 @@ GENERATE_SANITIZE_PLOTS = False
 # Parse CLI arguments
 parser = argparse.ArgumentParser(description="Run Captum attribution analysis.")
 parser.add_argument("--results-dir", type=Path, default=Path("results"), help="Base directory for results")
-parser.add_argument("--split", "--data-split-type", "--data_split_type", dest="data_split_type", type=str, default="random_split", help="Data split strategy (e.g., random_split, temporal_split, center_split)")
+parser.add_argument("--split", dest="data_split_type", type=str, default="random_split", help="Data split strategy (e.g., random_split, temporal_split, center_split)")
 parser.add_argument("--top-k", type=int, default=15, help="Top K features to analyze/display")
 parser.add_argument("--min-freq", type=int, default=20, help="Minimum feature frequency threshold")
 parser.add_argument("--max-delta", type=float, default=0.10, help="Maximum allowed Captum delta error")
 parser.add_argument("--agg-method", type=str, default="mean", choices=["mean", "sum"], help="Aggregation method")
 parser.add_argument("--num-samples", type=int, default=1000, help="Number of samples to analyze")
 parser.add_argument("--num-steps", type=int, default=200, help="Number of Integrated Gradients steps")
-parser.add_argument("--data-dir", "--data_dir", type=Path, default=Path(os.environ.get("TEAV_DATA_DIR", "/home/shares/ds4dh/aiidkit_project/data_new/processed/v3.9/teav")), help="Path to tEAV dataset directory")
-parser.add_argument("--proposed-model", "--proposed_model", type=str, default="tf_raw_mt",
+parser.add_argument("--data-dir", type=Path, default=Path(os.environ.get("TEAV_DATA_DIR", "/home/shares/ds4dh/aiidkit_project/data_new/processed/v4.0/teav")), help="Path to tEAV dataset directory")
+parser.add_argument("--proposed-model", type=str, default="tf_raw_mt",
                     help="Model analyzed by this script (tf_raw_mt, tf_raw_st, tf_bin_mt, tf_bin_st).")
-parser.add_argument("--run-id", "--run_id", type=str, default="",
+parser.add_argument("--run-id", type=str, default="",
                     help="Pre-training run id subfolder (e.g. e00-a15-v60). Default: the only folder present.")
 parser.add_argument("--config", "-c", type=str, default="configs/discriminative_training.yaml",
                     help="Training config providing model/collator settings for checkpoint loading.")
