@@ -326,6 +326,7 @@ window.AIIDKIT = (() => {
         C.drawRiskTimelineGraph?.(tlCtx.fullEvents, tlCtx.finalFullScore, state.selectedTask, {
           cutoffFup: tlCtx.cutoffFup,
           baselineScore: tlCtx.baselineScore,
+          stageAnchors: tlCtx.stageAnchors,
         });
       }
     }
@@ -380,6 +381,7 @@ window.AIIDKIT = (() => {
                 C.drawRiskTimelineGraph?.(tlCtx.fullEvents, tlCtx.finalFullScore, state.selectedTask, {
                   cutoffFup: tlCtx.cutoffFup,
                   baselineScore: tlCtx.baselineScore,
+                  stageAnchors: tlCtx.stageAnchors,
                 });
               }
             }
@@ -1114,7 +1116,7 @@ window.AIIDKIT = (() => {
           tlCtx.fullEvents,
           tlCtx.finalFullScore,
           state.selectedTask,
-          { cutoffFup: tlCtx.cutoffFup, baselineScore: tlCtx.baselineScore }
+          { cutoffFup: tlCtx.cutoffFup, baselineScore: tlCtx.baselineScore, stageAnchors: tlCtx.stageAnchors }
         );
       }
     });
