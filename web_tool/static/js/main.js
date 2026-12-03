@@ -361,7 +361,8 @@ window.AIIDKIT = (() => {
             const activePred = getActiveTaskPrediction();
             C.initUMAP(activeCohort, taskCohort.global_umap_bounds);
             state.renderedUmapDomain = dom;
-            C.initHistogram(activeCohort.risk_distribution, state.selectedTask);
+            const allHDists = Object.values(taskCohort.horizons || {}).map(h => h?.risk_distribution).filter(Boolean);
+            C.initHistogram(activeCohort.risk_distribution, state.selectedTask, allHDists);
             C.initClusterProfiles(activeCohort.cluster_profiles);
 
             if (activePred) {
@@ -903,7 +904,8 @@ window.AIIDKIT = (() => {
           (clickedFup) => setSelectedFup(clickedFup)
         );
       }
-      C.updateHistogramData(activeCohort.risk_distribution, state.selectedTask);
+      const allHDists = Object.values(taskCohort.horizons || {}).map(h => h?.risk_distribution).filter(Boolean);
+      C.updateHistogramData(activeCohort.risk_distribution, state.selectedTask, allHDists);
       if (activePred) {
         C.updateHistogramWithPatient(activePred.risk_score);
       }

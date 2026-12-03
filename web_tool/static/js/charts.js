@@ -760,12 +760,30 @@ window.AIIDKIT_CHARTS = (() => {
   // RISK HISTOGRAM  (Chart.js v4)
   // ================================================================
 
-  function initHistogram(distribution, taskKey = 'infection_bacteria') {
+  function _computeCommonHistYMax(distribution, allHorizonDistributions) {
+    const dists = Array.isArray(allHorizonDistributions) && allHorizonDistributions.length
+      ? allHorizonDistributions
+      : (distribution ? [distribution] : []);
+    let maxBin = 0;
+    for (const d of dists) {
+      if (!d || !Array.isArray(d.values)) continue;
+      const { counts } = _binValues(d.values, 10);
+      for (const c of counts) {
+        if (c > maxBin) maxBin = c;
+      }
+    }
+    if (maxBin <= 0) return undefined;
+    const step = maxBin <= 20 ? 5 : 10;
+    return Math.ceil((maxBin * 1.08) / step) * step;
+  }
+
+  function initHistogram(distribution, taskKey = 'infection_bacteria', allHorizonDistributions = null) {
     const canvas = document.getElementById('hist-canvas');
     if (!canvas) return;
     if (_histChart) { _histChart.destroy(); _histChart = null; }
 
     const { binLabels, counts } = _binValues(distribution.values, 10);
+    const commonYMax = _computeCommonHistYMax(distribution, allHorizonDistributions);
     const barColors = binLabels.map((_, i) => {
       const t = i / (binLabels.length - 1);
       return `rgba(${Math.round(79 + 176 * t)},${Math.round(142 - 71 * t)},${Math.round(247 - 160 * t)},0.78)`;
@@ -861,7 +879,7 @@ window.AIIDKIT_CHARTS = (() => {
         plugins: { legend: { display: false }, tooltip: { backgroundColor: 'rgba(6,13,31,0.92)', borderColor: 'rgba(255,255,255,0.1)', borderWidth: 1, callbacks: { label: ctx => ` ${ctx.parsed.y} patients` } }, histLine: { riskScore: null } },
         scales: {
           x: { title: { display: true, text: _scoreTitle(taskKey).toLowerCase(), color: tc.textMuted, font: { size: _scaledPx(0.71) } }, grid: { display: false }, ticks: { color: tc.textMuted, font: { size: _scaledPx(0.71) }, maxTicksLimit: 6 } },
-          y: { title: { display: true, text: 'N patients', color: tc.textMuted, font: { size: _scaledPx(0.71) } }, grid: { color: tc.grid }, ticks: { color: tc.textMuted, font: { size: _scaledPx(0.71) } } },
+          y: { min: 0, max: commonYMax, title: { display: true, text: 'N patients', color: tc.textMuted, font: { size: _scaledPx(0.71) } }, grid: { color: tc.grid }, ticks: { color: tc.textMuted, font: { size: _scaledPx(0.71) } } },
         },
       },
     });
@@ -873,12 +891,15 @@ window.AIIDKIT_CHARTS = (() => {
     _histChart.update('none');
   }
 
-  function updateHistogramData(distribution, taskKey = 'infection_bacteria') {
+  function updateHistogramData(distribution, taskKey = 'infection_bacteria', allHorizonDistributions = null) {
     if (!_histChart) return;
     const { binLabels, counts } = _binValues(distribution.values, 10);
+    const commonYMax = _computeCommonHistYMax(distribution, allHorizonDistributions);
     _histChart.data.labels = binLabels;
     _histChart.data.datasets[0].data = counts;
     _histChart.options.scales.x.title.text = _scoreTitle(taskKey).toLowerCase();
+    _histChart.options.scales.y.min = 0;
+    _histChart.options.scales.y.max = commonYMax;
     _histChart.update();
   }
 
