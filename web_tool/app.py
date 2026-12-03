@@ -583,7 +583,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
             }
 
             cluster_profiles = {}
-            for c_id in (0, 2, 1):
+            for c_id in (0, 1):
                 if c_id not in unique_cids:
                     continue
                 uncensored_labels = [
@@ -651,7 +651,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v11_multi_domain_consistent_traj",
+        "version": "v12_3tier_risk_clusters",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),

@@ -998,9 +998,42 @@ window.AIIDKIT_CHARTS = (() => {
   }
 
   function highlightCluster(clusterId) {
-    document.querySelectorAll('.cluster-profile-card').forEach(card => {
-      card.classList.toggle('active-cluster', card.dataset.clusterId === String(clusterId));
+    const cidStr = String(clusterId);
+    const cards = document.querySelectorAll('.cluster-profile-card');
+    let matchedAny = false;
+    cards.forEach(card => {
+      const isMatch = card.dataset.clusterId === cidStr;
+      if (isMatch) matchedAny = true;
+      card.classList.toggle('active-cluster', isMatch);
     });
+
+    const container = document.getElementById('cluster-profiles-container');
+    if (!container) return;
+    let notice = container.querySelector('.medium-risk-subgroup-notice');
+    if (!matchedAny && (cidStr === '2' || clusterId === 2)) {
+      if (!notice) {
+        notice = document.createElement('div');
+        notice.className = 'medium-risk-subgroup-notice';
+        notice.style.cssText = [
+          'display:flex',
+          'align-items:center',
+          'gap:8px',
+          'padding:8px 12px',
+          'margin-bottom:8px',
+          'border-radius:8px',
+          'border:1px solid rgba(255, 165, 2, 0.45)',
+          'background:rgba(255, 165, 2, 0.12)',
+          'color:var(--text-primary)',
+          'font-size:0.78rem',
+          'line-height:1.35',
+        ].join(';');
+        container.prepend(notice);
+      }
+      notice.innerHTML = `<span class="cluster-dot" style="background:#FFA502;flex-shrink:0;"></span><span><strong>Medium risk</strong> &mdash; Active patient falls in the intermediate risk group and does not belong to either the High-risk or Low-risk subgroup below.</span>`;
+      notice.style.display = 'flex';
+    } else if (notice) {
+      notice.style.display = 'none';
+    }
   }
 
   function resizeCharts() {
