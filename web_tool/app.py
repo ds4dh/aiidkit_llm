@@ -450,6 +450,23 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
     task_outcomes = shaded["task_outcomes"]
     concept_bank = shaded.get("concept_bank")
 
+    if n_patients >= 10:
+        fup_bounds = {
+            "min_x": round(float(np.percentile(coords_2d[:, 0], 2.0)), 3),
+            "max_x": round(float(np.percentile(coords_2d[:, 0], 98.0)), 3),
+            "min_y": round(float(np.percentile(coords_2d[:, 1], 2.0)), 3),
+            "max_y": round(float(np.percentile(coords_2d[:, 1], 98.0)), 3),
+        }
+    elif n_patients > 0:
+        fup_bounds = {
+            "min_x": round(float(np.min(coords_2d[:, 0])), 3),
+            "max_x": round(float(np.max(coords_2d[:, 0])), 3),
+            "min_y": round(float(np.min(coords_2d[:, 1])), 3),
+            "max_y": round(float(np.max(coords_2d[:, 1])), 3),
+        }
+    else:
+        fup_bounds = global_bounds
+
     cluster_names_lookup = {0: "High risk", 1: "Low risk", 2: "Medium risk"}
     cluster_colors_lookup = {0: "#FF4757", 1: "#00C9A7", 2: "#FFA502"}
 
@@ -611,6 +628,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
                 "patients": h_patients,
                 "risk_distribution": risk_distribution,
                 "cluster_profiles": cluster_profiles,
+                "fup_umap_bounds": fup_bounds,
             }
 
         tasks_data[task_key] = {
@@ -624,6 +642,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
         "domain":             dom["domain"],
         "domain_label":       dom["label"],
         "fup":                fup_val,
+        "fup_umap_bounds":    fup_bounds,
         "global_umap_bounds": global_bounds,
         "horizons":           default_task_data["horizons"],
         "logits_median":      default_task_data["logits_median"],
@@ -647,12 +666,13 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v13_hdbscan_3tier_km2_fallback",
+        "version": "v14_cosine_umap_fup_bounds",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
         "umap_n_neighbors": int(getattr(CONFIG, "UMAP_N_NEIGHBORS", 15)),
-        "umap_min_dist": float(getattr(CONFIG, "UMAP_MIN_DIST", 0.1)),
+        "umap_min_dist": float(getattr(CONFIG, "UMAP_MIN_DIST", 0.25)),
+        "umap_metric": "cosine",
         "umap_random_state": int(getattr(CONFIG, "UMAP_RANDOM_STATE", 42)),
         "hdbscan_min_cluster_size": int(getattr(CONFIG, "HDBSCAN_MIN_CLUSTER_SIZE", 15)),
         "hdbscan_min_samples": int(getattr(CONFIG, "HDBSCAN_MIN_SAMPLES", 5)),
@@ -712,7 +732,8 @@ def _load_or_build_domain_from_embeddings(
     reducer = umap.UMAP(
         n_components=2,
         n_neighbors=getattr(CONFIG, "UMAP_N_NEIGHBORS", 15),
-        min_dist=getattr(CONFIG, "UMAP_MIN_DIST", 0.1),
+        min_dist=getattr(CONFIG, "UMAP_MIN_DIST", 0.25),
+        metric="cosine",
         random_state=getattr(CONFIG, "UMAP_RANDOM_STATE", 42),
     )
     reducer.fit(pooled_fit_matrix)

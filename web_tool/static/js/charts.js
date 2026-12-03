@@ -153,6 +153,31 @@ window.AIIDKIT_CHARTS = (() => {
       });
   }
 
+  function _computeUMAPDomains(cohortData, globalBounds) {
+    const fupBounds = cohortData?.fup_umap_bounds;
+    const bounds = fupBounds || globalBounds || _lastGlobalBounds || cohortData?.global_umap_bounds;
+    const pts = cohortData?.patients || [];
+    const xs = pts.map(d => d.umap_x);
+    const ys = pts.map(d => d.umap_y);
+    let minX = bounds?.min_x != null ? bounds.min_x : (d3.min(xs) ?? -1);
+    let maxX = bounds?.max_x != null ? bounds.max_x : (d3.max(xs) ?? 1);
+    let minY = bounds?.min_y != null ? bounds.min_y : (d3.min(ys) ?? -1);
+    let maxY = bounds?.max_y != null ? bounds.max_y : (d3.max(ys) ?? 1);
+    // Keep the active patient star in frame without letting extreme cohort outliers squish the bulk
+    if (_lastPatientCoords && Number.isFinite(_lastPatientCoords.umapX) && Number.isFinite(_lastPatientCoords.umapY)) {
+      minX = Math.min(minX, _lastPatientCoords.umapX);
+      maxX = Math.max(maxX, _lastPatientCoords.umapX);
+      minY = Math.min(minY, _lastPatientCoords.umapY);
+      maxY = Math.max(maxY, _lastPatientCoords.umapY);
+    }
+    const px = ((maxX - minX) || 1) * 0.10;
+    const py = ((maxY - minY) || 1) * 0.10;
+    return {
+      xDomain: [minX - px, maxX + px],
+      yDomain: [minY - py, maxY + py],
+    };
+  }
+
   function initUMAP(cohortData, globalBounds) {
     const container = document.getElementById('umap-svg-container');
     if (!container) return;
@@ -173,30 +198,9 @@ window.AIIDKIT_CHARTS = (() => {
     _umapStarOuter = Math.max(11, Math.min(18, iH * 0.034));
     _umapStarInner = _umapStarOuter * 0.42;
 
-    const bounds = _lastGlobalBounds || cohortData.global_umap_bounds;
-    const xs = _umapData.map(d => d.umap_x);
-    const ys = _umapData.map(d => d.umap_y);
-    if (_lastPatientCoords && Number.isFinite(_lastPatientCoords.umapX) && Number.isFinite(_lastPatientCoords.umapY)) {
-      xs.push(_lastPatientCoords.umapX);
-      ys.push(_lastPatientCoords.umapY);
-    }
-    if (Array.isArray(_lastTrajectory)) {
-      _lastTrajectory.forEach(pt => {
-        if (Number.isFinite(pt?.umap_x) && Number.isFinite(pt?.umap_y)) {
-          xs.push(pt.umap_x);
-          ys.push(pt.umap_y);
-        }
-      });
-    }
-    const minX = bounds?.min_x != null ? Math.min(bounds.min_x, d3.min(xs) ?? bounds.min_x) : d3.min(xs);
-    const maxX = bounds?.max_x != null ? Math.max(bounds.max_x, d3.max(xs) ?? bounds.max_x) : d3.max(xs);
-    const minY = bounds?.min_y != null ? Math.min(bounds.min_y, d3.min(ys) ?? bounds.min_y) : d3.min(ys);
-    const maxY = bounds?.max_y != null ? Math.max(bounds.max_y, d3.max(ys) ?? bounds.max_y) : d3.max(ys);
-    const px = ((maxX - minX) || 1) * 0.09;
-    const py = ((maxY - minY) || 1) * 0.09;
-
-    _umapScaleX = d3.scaleLinear().domain([minX - px, maxX + px]).range([0, iW]);
-    _umapScaleY = d3.scaleLinear().domain([minY - py, maxY + py]).range([iH, 0]);
+    const { xDomain, yDomain } = _computeUMAPDomains(cohortData, globalBounds);
+    _umapScaleX = d3.scaleLinear().domain(xDomain).range([0, iW]);
+    _umapScaleY = d3.scaleLinear().domain(yDomain).range([iH, 0]);
     _umapCurScaleX = _umapScaleX;
     _umapCurScaleY = _umapScaleY;
 
@@ -287,8 +291,13 @@ window.AIIDKIT_CHARTS = (() => {
       initUMAP(cohortData, globalBounds);
       return;
     }
-    const sx = _umapCurScaleX || _umapScaleX;
-    const sy = _umapCurScaleY || _umapScaleY;
+    const { xDomain, yDomain } = _computeUMAPDomains(cohortData, globalBounds);
+    _umapScaleX.domain(xDomain);
+    _umapScaleY.domain(yDomain);
+    _umapCurScaleX = _umapScaleX;
+    _umapCurScaleY = _umapScaleY;
+    const sx = _umapCurScaleX;
+    const sy = _umapCurScaleY;
     _umapData = cohortData.patients || [];
     const container = document.getElementById('umap-svg-container');
     if (!container) return;
