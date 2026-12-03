@@ -447,9 +447,12 @@ def finetune_discriminative_model(
 
     # Setup loss function
     loss_name = ft_cfg.pop("loss_name", "poly1")
+    hierarchy_loss_weight = float(ft_cfg.pop("hierarchy_loss_weight", 0.0) or 0.0)
     loss_args = compute_loss_args(train_dataset, label_keys)
     loss_args.update(ft_cfg.pop("loss_args", {}) or {})  # optional manual override
-    loss_func = make_loss_func(loss_name, loss_args)  
+    if hierarchy_loss_weight > 0.0:
+        loss_args["hierarchy_loss_weight"] = hierarchy_loss_weight
+    loss_func = make_loss_func(loss_name, loss_args)
 
     # Training arguments, with the correct output directory
     ft_cfg["output_dir"] = str(output_dir_path)

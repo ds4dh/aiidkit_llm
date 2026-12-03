@@ -378,6 +378,37 @@ class PatientEmbeddingModelFactory:
                 static_fusion_proj,
             ).to(dtype=model.dtype, device=model.device)
 
+        use_landmark_time_skip = bool(
+            getattr(custom_embed, "use_landmark_time_skip", False)
+            or (config_dict or {}).get("use_landmark_time_skip", False)
+        )
+        if task == "classification" and use_landmark_time_skip:
+            lt_out_proj = nn.Linear(64, hidden_size)
+            nn.init.zeros_(lt_out_proj.weight)
+            nn.init.zeros_(lt_out_proj.bias)
+            model.landmark_time_cls_fusion = nn.Sequential(
+                nn.Linear(2, 64),
+                nn.GELU(),
+                nn.LayerNorm(64),
+                lt_out_proj,
+            ).to(dtype=model.dtype, device=model.device)
+
+        use_shared_attn = bool(
+            getattr(custom_embed, "use_shared_attention_pooling", False)
+            or (config_dict or {}).get("use_shared_attention_pooling", False)
+        )
+        if task == "classification" and use_shared_attn:
+            cls_drop_sa = float(
+                (config_dict or {}).get(
+                    "dropout_classifier",
+                    getattr(model.config, "dropout_classifier", getattr(model.config, "classifier_dropout", 0.1)),
+                ) or 0.1
+            )
+            model.shared_attn_pooler = SharedAttentionPooler(
+                hidden_size=hidden_size,
+                dropout_prob=cls_drop_sa,
+            ).to(dtype=model.dtype, device=model.device)
+
         use_task_attn = bool(
             getattr(custom_embed, "use_task_attention_pooling", False)
             or (config_dict or {}).get("use_task_attention_pooling", False)
@@ -648,9 +679,12 @@ class PatientEmbeddingModelFactory:
 
                 static_ctx = getattr(self.patient_embedder, "_last_static_context", None)
                 lm_ctx = getattr(self.patient_embedder, "_last_landmark_context", None)
+                lm_fup = getattr(self.patient_embedder, "_last_landmark_fup", None)
                 has_cond_fusion = (
                     (static_ctx is not None and hasattr(self, "static_cls_fusion"))
                     or (lm_ctx is not None and hasattr(self, "landmark_cls_fusion"))
+                    or (lm_fup is not None and hasattr(self, "landmark_time_cls_fusion"))
+                    or hasattr(self, "shared_attn_pooler")
                     or hasattr(self, "task_query_head")
                 )
                 if has_cond_fusion and hasattr(self, "classifier") and hasattr(self, "model"):
@@ -670,9 +704,23 @@ class PatientEmbeddingModelFactory:
                         pooled = (last_hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
                     else:
                         pooled = last_hidden.mean(dim=1)
+                    if hasattr(self, "shared_attn_pooler"):
+                        st_tokens = getattr(self.patient_embedder, "_last_static_tokens", None)
+                        st_mask = getattr(self.patient_embedder, "_last_static_mask", None)
+                        pooled = pooled + self.shared_attn_pooler(
+                            last_hidden=last_hidden,
+                            attn_mask=attn_mask,
+                            static_tokens=st_tokens,
+                            static_mask=st_mask,
+                        ).to(dtype=pooled.dtype)
                     if static_ctx is not None and hasattr(self, "static_cls_fusion"):
                         fusion_dtype = self.static_cls_fusion[0].weight.dtype
                         pooled = pooled + self.static_cls_fusion(static_ctx.to(dtype=fusion_dtype)).to(dtype=pooled.dtype)
+                    if lm_fup is not None and hasattr(self, "landmark_time_cls_fusion"):
+                        lt_dtype = self.landmark_time_cls_fusion[0].weight.dtype
+                        t_clamped = torch.clamp(lm_fup.to(device=pooled.device, dtype=lt_dtype).view(-1, 1), min=0.0)
+                        t_feats = torch.cat([torch.log1p(t_clamped) / 8.5, t_clamped / 3650.0], dim=-1)
+                        pooled = pooled + self.landmark_time_cls_fusion(t_feats).to(dtype=pooled.dtype)
                     if lm_ctx is not None and hasattr(self, "landmark_cls_fusion"):
                         lm_dtype = self.landmark_cls_fusion[0].weight.dtype
                         lm_res = self.landmark_cls_fusion(lm_ctx.to(dtype=lm_dtype)).to(dtype=pooled.dtype)
@@ -1031,6 +1079,60 @@ class TaskQueryAttentionHead(nn.Module):
         return torch.cat(chunks, dim=-1)
 
 
+class SharedAttentionPooler(nn.Module):
+    """Single shared attention pooling residual over dynamic (+ optional static) tokens.
+
+    Zero-initialized output projection ensures training starts identically to mean pooling
+    while allowing the model to learn recency/salience weighting without per-task parameter bloat.
+    """
+
+    def __init__(self, hidden_size: int, dropout_prob: float = 0.1):
+        super().__init__()
+        self.norm = nn.LayerNorm(hidden_size)
+        self.score = nn.Linear(hidden_size, 1)
+        self.drop = nn.Dropout(dropout_prob)
+        self.res_proj = nn.Linear(hidden_size, hidden_size)
+        nn.init.zeros_(self.res_proj.weight)
+        nn.init.zeros_(self.res_proj.bias)
+
+    def forward(
+        self,
+        last_hidden: torch.Tensor,
+        attn_mask: torch.Tensor | None,
+        static_tokens: torch.Tensor | None = None,
+        static_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        bsz = last_hidden.size(0)
+        pool_dtype = self.res_proj.weight.dtype
+        kv = last_hidden.to(dtype=pool_dtype)
+        if attn_mask is not None:
+            kv_valid = attn_mask.to(device=kv.device).bool()
+        else:
+            kv_valid = torch.ones((bsz, kv.size(1)), device=kv.device, dtype=torch.bool)
+
+        if static_tokens is not None:
+            st = static_tokens.to(device=kv.device, dtype=pool_dtype)
+            if static_mask is not None:
+                st_valid = static_mask.to(device=kv.device).bool()
+            else:
+                st_valid = torch.ones((bsz, st.size(1)), device=kv.device, dtype=torch.bool)
+            kv = torch.cat([kv, st], dim=1)
+            kv_valid = torch.cat([kv_valid, st_valid], dim=1)
+
+        all_masked = ~kv_valid.any(dim=1)
+        if all_masked.any():
+            kv_valid = kv_valid.clone()
+            kv_valid[all_masked, 0] = True
+
+        kv_n = self.norm(kv)
+        scores = self.score(kv_n).squeeze(-1)
+        scores = scores.masked_fill(~kv_valid, torch.finfo(scores.dtype).min)
+        weights = torch.softmax(scores, dim=-1)
+        weights = self.drop(weights)
+        ctx = torch.bmm(weights.unsqueeze(1), kv_n).squeeze(1)
+        return self.res_proj(ctx)
+
+
 class PatientEmbeddingLayer(nn.Module):
     def __init__(
         self,
@@ -1046,6 +1148,8 @@ class PatientEmbeddingLayer(nn.Module):
         use_static_conditioning: bool = False,
         use_relative_time: bool = False,
         use_task_attention_pooling: bool = False,
+        use_landmark_time_skip: bool = False,
+        use_shared_attention_pooling: bool = False,
         landmark_summary_group_dims: list[int] | None = None,
         landmark_bottleneck_dim: int | None = None,
         landmark_dropout: float | None = None,
@@ -1064,6 +1168,8 @@ class PatientEmbeddingLayer(nn.Module):
         self.use_static_conditioning = bool(use_static_conditioning)
         self.use_relative_time = bool(use_relative_time)
         self.use_task_attention_pooling = bool(use_task_attention_pooling)
+        self.use_landmark_time_skip = bool(use_landmark_time_skip)
+        self.use_shared_attention_pooling = bool(use_shared_attention_pooling)
         self.landmark_summary_group_dims = [int(d) for d in landmark_summary_group_dims] if landmark_summary_group_dims else None
         self.landmark_bottleneck_dim = int(landmark_bottleneck_dim) if landmark_bottleneck_dim is not None else None
         self.landmark_dropout = float(landmark_dropout) if landmark_dropout is not None else max(0.1, float(dropout_prob))
@@ -1189,7 +1295,9 @@ class PatientEmbeddingLayer(nn.Module):
         x = self.eav_projector(torch.cat(eav_embeds, dim=-1))
         x = self.aggregated_embedding_hook(x)  # for captum analysis
         x = x.to(kwargs[self.time_key].device)
-        x = self.add_time_embeddings(x, kwargs[self.time_key], landmark_fup=kwargs.get("landmark_fup"))
+        lm_fup = kwargs.get("landmark_fup")
+        self._last_landmark_fup = lm_fup if lm_fup is not None else kwargs[self.time_key].max(dim=1).values
+        x = self.add_time_embeddings(x, kwargs[self.time_key], landmark_fup=lm_fup)
 
         if self.use_static_conditioning and self.static_encoder is not None and "static_entity_id" in kwargs:
             static_ctx, gamma, beta = self._encode_static_eav(kwargs)
