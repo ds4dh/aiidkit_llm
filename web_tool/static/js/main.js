@@ -146,7 +146,8 @@ window.AIIDKIT = (() => {
       percentile = Math.round((lowerCount / cohortPts.length) * 100);
     }
 
-    const taskLabel = _getTaskLabel(state.selectedTask);
+    const taskMeta = (state.config?.available_tasks || []).find(t => t.key === state.selectedTask);
+    const taskLabel = taskMeta?.label || state.selectedTask;
     const scoreInt = selRisk != null ? Math.round(selRisk * 100) : null;
     const calPct = selCalib != null ? (selCalib * 100).toFixed(1) + '%' : null;
     const stageNarrative = (scoreInt != null)
