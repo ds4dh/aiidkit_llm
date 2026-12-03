@@ -477,43 +477,6 @@ class Poly1FocalLoss(nn.Module):
 # -------------------------------------------------------------------
 
 
-HIERARCHY_CHILDREN: dict[str, tuple[str, ...]] = {
-    "infection_bacteria": (
-        "infection_grp_enterobacterales",
-        "infection_grp_gram_positive",
-        "infection_grp_gn_nonfermenters",
-        "infection_grp_clostridium",
-    ),
-    "infection_virus": (
-        "infection_grp_herpes_viruses",
-        "infection_grp_cmv",
-        "infection_grp_bkpyv",
-    ),
-    "infection_fungi": (
-        "infection_grp_candida",
-    ),
-}
-
-
-def build_hierarchy_pairs(label_keys: list[str]) -> list[tuple[int, int]]:
-    """Build `(parent_idx, child_idx)` column index pairs matching each horizon in `label_keys`."""
-    idx_map = {k: i for i, k in enumerate(label_keys)}
-    pairs: list[tuple[int, int]] = []
-    for key, p_idx in idx_map.items():
-        # Expected format: label_<task>_<horizon>d
-        if not key.startswith("label_") or "_" not in key:
-            continue
-        body = key[len("label_"):]
-        task_name, sep, hrz = body.rpartition("_")
-        if not sep or task_name not in HIERARCHY_CHILDREN:
-            continue
-        for child_task in HIERARCHY_CHILDREN[task_name]:
-            c_key = f"label_{child_task}_{hrz}"
-            if c_key in idx_map:
-                pairs.append((p_idx, idx_map[c_key]))
-    return pairs
-
-
 def compute_loss_args(
     dataset: DatasetDict,
     label_keys: list[str],
@@ -564,9 +527,6 @@ def compute_loss_args(
 
         # Used by task_balanced_ce (strictly proper per-head BCE with balanced task gradient scale)
         "head_weights": torch.tensor(head_weights, dtype=torch.float),
-
-        # Used by optional soft hierarchical consistency penalty (parent >= child per horizon)
-        "hierarchy_pairs": build_hierarchy_pairs(label_keys),
         
         "gamma": 2.0, 
         "epsilon": 1.0,
@@ -580,8 +540,6 @@ def make_loss_func(loss_name: str, loss_args: dict = None):
     """
     if loss_args is None: loss_args = {}
     loss_name = loss_name.lower()
-    hierarchy_loss_weight = float(loss_args.get("hierarchy_loss_weight", 0.0) or 0.0)
-    hierarchy_pairs = list(loss_args.get("hierarchy_pairs") or [])
 
     # Select the class (but don't instantiate it yet)
     if loss_name == "ce":
@@ -630,13 +588,6 @@ def make_loss_func(loss_name: str, loss_args: dict = None):
             labels = labels[:, :-1]
             
         # The loss classes handle masking of -100 internally
-        loss = loss_fct(logits, labels, sample_weight=sample_weight)
-        if hierarchy_loss_weight > 0.0 and hierarchy_pairs and logits.ndim == 2:
-            probs = torch.sigmoid(logits)
-            p_idx = [p for p, _ in hierarchy_pairs]
-            c_idx = [c for _, c in hierarchy_pairs]
-            violation = F.relu(probs[:, c_idx] - probs[:, p_idx])
-            loss = loss + hierarchy_loss_weight * (violation ** 2).mean()
-        return loss
+        return loss_fct(logits, labels, sample_weight=sample_weight)
 
     return compute_loss
