@@ -383,7 +383,7 @@ class PatientEmbeddingModelFactory:
             or (config_dict or {}).get("recency_pool_windows", None)
         )
         if task == "classification" and recency_windows:
-            win_list = [int(w) for w in recency_windows]
+            win_list = ["cls" if str(w).lower() == "cls" else int(w) for w in recency_windows]
             rec_in_dim = len(win_list) * hidden_size
             rec_out_proj = nn.Linear(rec_in_dim, hidden_size)
             nn.init.zeros_(rec_out_proj.weight)
@@ -730,8 +730,11 @@ class PatientEmbeddingModelFactory:
                         )
                         rel_d = rel_days.to(device=last_hidden.device)
                         win_chunks = []
-                        for w_days in self.recency_pool_windows:
-                            w_mask = base_valid & (rel_d <= float(w_days))
+                        for w_spec in self.recency_pool_windows:
+                            if w_spec == "cls":
+                                win_chunks.append(last_hidden[:, 0])
+                                continue
+                            w_mask = base_valid & (rel_d <= float(w_spec))
                             w_count = w_mask.sum(dim=1, keepdim=True)
                             w_sum = (last_hidden * w_mask.unsqueeze(-1).to(dtype=last_hidden.dtype)).sum(dim=1)
                             w_mean = torch.where(
@@ -1210,7 +1213,11 @@ class PatientEmbeddingLayer(nn.Module):
         self.use_task_attention_pooling = bool(use_task_attention_pooling)
         self.use_landmark_time_skip = bool(use_landmark_time_skip)
         self.use_shared_attention_pooling = bool(use_shared_attention_pooling)
-        self.recency_pool_windows = [int(w) for w in recency_pool_windows] if recency_pool_windows else []
+        self.recency_pool_windows = (
+            ["cls" if str(w).lower() == "cls" else int(w) for w in recency_pool_windows]
+            if recency_pool_windows
+            else []
+        )
         self.landmark_summary_group_dims = [int(d) for d in landmark_summary_group_dims] if landmark_summary_group_dims else None
         self.landmark_bottleneck_dim = int(landmark_bottleneck_dim) if landmark_bottleneck_dim is not None else None
         self.landmark_dropout = float(landmark_dropout) if landmark_dropout is not None else max(0.1, float(dropout_prob))
