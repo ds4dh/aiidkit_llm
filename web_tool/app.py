@@ -468,11 +468,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
         )
         cluster_labels = clusterer.fit_predict(cluster_input)
         unique_labels = [int(l) for l in np.unique(cluster_labels) if l != -1]
-        if len(unique_labels) < 3 and n_patients >= 6:
-            km = KMeans(n_clusters=3, n_init=10, random_state=42)
-            cluster_labels = km.fit_predict(cluster_input)
-            unique_labels = [0, 1, 2]
-        elif len(unique_labels) < 2 and n_patients >= 4:
+        if len(unique_labels) < 2 and n_patients >= 4:
             km = KMeans(n_clusters=2, n_init=10, random_state=42)
             cluster_labels = km.fit_predict(cluster_input)
             unique_labels = [0, 1]
@@ -651,7 +647,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v12_3tier_risk_clusters",
+        "version": "v13_hdbscan_3tier_km2_fallback",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
