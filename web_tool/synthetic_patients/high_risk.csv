@@ -72,112 +72,67 @@ days_since_tpx,entity,attribute,value_binned
 0,Medication,Start (other),Beta-blocker
 0,Transplant info,Transplant event,Kidney
 0,Transplant info,Waitlist removal,Kidney
-3,Comorbidity,Category,Cardiovascular
-3,Comorbidity,Diagnosis,Other cardio-pulmonary disease
-3,Comorbidity,Diagnosis,Coronary artery disease
 4,Medication,Stop (induction),Rabbit ATG
-7,Infection,Category,Bacteria
-7,Infection,Type,Proven disease
-7,Infection,Clinically significant,True
-7,Infection,Site,RT
-7,Infection,Pathogen,St. coagulase negative
-7,Infection,Resistance - ESBL,No
-7,Infection,Resistance - MDR,Yes
-7,Infection,Resistance - CPE,No
 7,Organ event,Diagnosis,ATN
 7,Patient lab,Creatinine (µmol/l),Highest
 7,Patient lab,eGFR (mL/min/1.73m²),Lowest
-18,Medication,Start (immunosuppression),Tacrolimus
-18,Medication,Start (immunosuppression),Glucocorticoid
-18,Medication,Start (infection prophylaxis),Valaciclovir
+14,Medication,Start (infection prophylaxis),Valaciclovir
+14,Medication,Start (infection prophylaxis),Cotrimoxazole
+18,Patient lab,Creatinine (µmol/l),Higher
+18,Patient lab,eGFR (mL/min/1.73m²),Lower
+18,Patient lab,Glucose (mmol/l),High
+24,Transplant info,Hospital discharge,Kidney
 28,Infection,Category,Bacteria
 28,Infection,Type,Proven disease
 28,Infection,Clinically significant,True
 28,Infection,Site,Urinary tract
-28,Infection,Site,Blood
-28,Infection,Pathogen,Pseudomonas aeruginosa
-28,Infection,Resistance - MDR,Yes
+28,Infection,Pathogen,E. coli
+28,Infection,Resistance - ESBL,No
+28,Infection,Resistance - MDR,No
+28,Infection,Resistance - CPE,No
+28,Organ event,Diagnosis,Graft pyelonephritis
 28,Patient lab,Creatinine (µmol/l),Higher
-28,Patient lab,eGFR (mL/min/1.73m²),Lower
-35,Comorbidity,Category,Events/Surgery
-35,Comorbidity,Diagnosis,GI hemorrhage
-35,Medication,Start (other),Statin
-54,Infection,Category,Bacteria
-54,Infection,Type,Proven disease
-54,Infection,Clinically significant,True
-54,Infection,Site,Urinary tract
-54,Infection,Pathogen,E. coli
-54,Infection,Resistance - ESBL,No
-54,Infection,Resistance - MDR,No
-54,Organ event,Diagnosis,Graft pyelonephritis
-54,Patient lab,Creatinine (µmol/l),Higher
-54,Patient lab,eGFR (mL/min/1.73m²),Lowest
-58,Comorbidity,Category,Events/Surgery
-58,Comorbidity,Diagnosis,Bone disease
-59,Medication,Start (infection prophylaxis),Cotrimoxazole
-66,Medication,Start (immunosuppression),Cyclosporine
-66,Medication,Stop (immunosuppression),Tacrolimus
-88,Infection,Category,Bacteria
-88,Infection,Type,Proven disease
-88,Infection,Clinically significant,True
-88,Infection,Site,Urinary tract
-88,Infection,Pathogen,Klebsiella sp
-88,Infection,Resistance - ESBL,Yes
-88,Infection,Resistance - MDR,Yes
-88,Infection,Resistance - CPE,No
-88,Patient lab,Creatinine (µmol/l),Higher
-88,Patient lab,eGFR (mL/min/1.73m²),Lower
-88,Patient lab,Glucose (mmol/l),High
-102,Transplant info,Hospital discharge,Kidney
+28,Patient lab,eGFR (mL/min/1.73m²),Lowest
+45,Patient lab,Creatinine (µmol/l),High
+45,Patient lab,eGFR (mL/min/1.73m²),Lower
+45,Patient lab,Glucose (mmol/l),High
+60,Medication,Start (other),Statin
+60,Patient lab,Creatinine (µmol/l),High
+60,Patient lab,eGFR (mL/min/1.73m²),Lower
+60,Organ lab,Proteinuria (mg/mmol),High
+90,Patient lab,Creatinine (µmol/l),Higher
+90,Patient lab,eGFR (mL/min/1.73m²),Lower
+90,Patient lab,Glucose (mmol/l),Higher
 108,Medication,Stop (infection prophylaxis),Valaciclovir
-132,Infection,Category,Bacteria
-132,Infection,Type,Proven disease
-132,Infection,Clinically significant,True
-132,Infection,Site,Urinary tract
-132,Infection,Pathogen,Pseudomonas aeruginosa
-132,Infection,Pathogen,E. coli
-132,Infection,Resistance - ESBL,No
-132,Infection,Resistance - MDR,Yes
-132,Infection,Resistance - CPE,No
-132,Patient lab,Creatinine (µmol/l),Higher
-132,Patient lab,eGFR (mL/min/1.73m²),Lower
-152,Infection,Category,Bacteria
-152,Infection,Type,Proven disease
-152,Infection,Clinically significant,True
-152,Infection,Site,Urinary tract
-152,Infection,Pathogen,E. coli
-152,Infection,Resistance - ESBL,No
-152,Infection,Resistance - MDR,No
-152,Infection,Resistance - CPE,No
-152,Organ lab,Proteinuria (mg/mmol),Higher
-184,Infection,Category,Bacteria
-184,Infection,Type,Proven disease
-184,Infection,Clinically significant,True
-184,Infection,Site,RT
-184,Infection,Site,Blood
-184,Infection,Pathogen,St. coagulase negative
-184,Medication,Stop (immunosuppression),Mycophenolic Acid
-184,Patient lab,Creatinine (µmol/l),Highest
-184,Patient lab,eGFR (mL/min/1.73m²),Lowest
-204,Comorbidity,Category,Events/Surgery
-204,Comorbidity,Diagnosis,Non-transplant surgery
-204,Infection,Category,Bacteria
-204,Infection,Type,Proven disease
-204,Infection,Clinically significant,True
-204,Infection,Site,Mucocutaneous
-204,Infection,Pathogen,Pseudomonas aeruginosa
-204,Infection,Resistance - MDR,Yes
-208,Medication,Start (immunosuppression),Mycophenolic Acid
-234,Medication,Stop (infection prophylaxis),Cotrimoxazole
-248,Infection,Category,Bacteria
-248,Infection,Type,Proven disease
-248,Infection,Clinically significant,True
-248,Infection,Site,Urinary tract
-248,Infection,Pathogen,E. coli
-248,Infection,Pathogen,Klebsiella sp
-248,Infection,Resistance - ESBL,Yes
-248,Infection,Resistance - MDR,Yes
-248,Infection,Resistance - CPE,No
-248,Patient lab,Creatinine (µmol/l),Highest
-248,Patient lab,eGFR (mL/min/1.73m²),Lowest
-248,Patient lab,Glucose (mmol/l),High
+115,Biopsy,Rejection diagnosis,Yes
+115,Biopsy,Type,Diag biops
+115,Biopsy,Adequacy,Satisfactory
+115,Medication,Start (immunosuppression),Glucocorticoid
+115,Patient lab,Creatinine (µmol/l),Highest
+115,Patient lab,eGFR (mL/min/1.73m²),Lowest
+115,Organ lab,Proteinuria (mg/mmol),Higher
+145,Patient lab,Creatinine (µmol/l),Higher
+145,Patient lab,eGFR (mL/min/1.73m²),Lower
+145,Patient lab,Glucose (mmol/l),High
+175,Medication,Stop (infection prophylaxis),Cotrimoxazole
+180,Patient lab,Creatinine (µmol/l),Higher
+180,Patient lab,eGFR (mL/min/1.73m²),Lower
+180,Organ lab,Proteinuria (mg/mmol),Higher
+195,Infection,Category,Bacteria
+195,Infection,Type,Proven disease
+195,Infection,Clinically significant,True
+195,Infection,Site,Urinary tract
+195,Infection,Pathogen,Klebsiella sp
+195,Infection,Resistance - ESBL,Yes
+195,Infection,Resistance - MDR,Yes
+195,Infection,Resistance - CPE,No
+195,Patient lab,Creatinine (µmol/l),Highest
+195,Patient lab,eGFR (mL/min/1.73m²),Lowest
+210,Comorbidity,Category,Events/Surgery
+210,Comorbidity,Diagnosis,Non-transplant surgery
+225,Patient lab,Creatinine (µmol/l),Higher
+225,Patient lab,eGFR (mL/min/1.73m²),Lowest
+225,Patient lab,Glucose (mmol/l),High
+240,Patient lab,Creatinine (µmol/l),Higher
+240,Patient lab,eGFR (mL/min/1.73m²),Lowest
+240,Organ lab,Proteinuria (mg/mmol),Higher
