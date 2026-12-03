@@ -1160,109 +1160,222 @@ window.AIIDKIT_CHARTS = (() => {
           : Math.max(10, Math.min(35, Math.round(endScore * 0.65 + 4))));
     }
 
-    // Strictly sign-preserving positive/negative decomposition (zero sign flips or cancellation blow-ups!)
-    let posRawSum = 0;
-    let negRawSum = 0;
-    postBaselineEvents.forEach(ev => {
-      const sc = (ev.score || 0) * 100;
-      if (sc > 0) posRawSum += sc;
-      else if (sc < 0) negRawSum += Math.abs(sc);
-    });
-
-    if (postBaselineEvents.length > 0 && posRawSum > 1e-5 && negRawSum <= 1e-5 && endScore < baseRisk) {
-      baseRisk = Math.max(2, endScore - Math.max(4, Math.min(30, Math.round(posRawSum))));
-    } else if (postBaselineEvents.length > 0 && negRawSum > 1e-5 && posRawSum <= 1e-5 && endScore > baseRisk) {
-      baseRisk = Math.min(98, endScore + Math.max(4, Math.min(30, Math.round(negRawSum))));
-    }
-
-    const reqTotalDelta = endScore - baseRisk;
-    let posMult = 1.0;
-    let negMult = 1.0;
-    if (posRawSum > 1e-5 && negRawSum > 1e-5) {
-      const totalSwing = Math.max(Math.abs(reqTotalDelta) + 10, Math.min(68, (posRawSum + negRawSum) * 1.35));
-      const wPos = 0.5 * (totalSwing + reqTotalDelta);
-      const wNeg = 0.5 * (totalSwing - reqTotalDelta);
-      posMult = wPos / posRawSum;
-      negMult = wNeg / negRawSum;
-    } else if (posRawSum > 1e-5) {
-      posMult = Math.max(2, reqTotalDelta) / posRawSum;
-    } else if (negRawSum > 1e-5) {
-      negMult = Math.max(2, -reqTotalDelta) / negRawSum;
-    }
-
-    const eventsWithScaledScores = eventsWithScores.map(ev => {
-      const isPost = !isStaticEvent(ev);
-      const rawSc = (ev.score || 0) * 100;
-      const scaledSc = !isPost ? rawSc : (rawSc >= 0 ? rawSc * posMult : rawSc * negMult);
-      return {
-        ...ev,
-        scaled_score: scaledSc / 100,
-        scaled_delta: scaledSc,
-      };
-    });
-
-    // Group ALL events chronologically by days_since_tpx on the invariant full timeline
-    const daysMap = new Map();
-    eventsWithScaledScores.forEach(ev => {
+    // Group raw events chronologically by days_since_tpx on the invariant full timeline
+    const rawDaysMap = new Map();
+    eventsWithScores.forEach(ev => {
       const d = isStaticEvent(ev) ? 0 : ev.days_since_tpx;
-      if (!daysMap.has(d)) daysMap.set(d, []);
-      daysMap.get(d).push(ev);
+      if (!rawDaysMap.has(d)) rawDaysMap.set(d, []);
+      rawDaysMap.get(d).push(ev);
     });
 
-    const sortedDays = Array.from(daysMap.keys()).sort((a, b) => a - b);
+    const sortedDays = Array.from(rawDaysMap.keys()).sort((a, b) => a - b);
     const postDays = sortedDays.filter(d => d > 0);
+
+    // Helper: sign-preserving scaling of event scores within a single interval so deltas hit targetRisk
+    const scaleIntervalEvents = (evsList, startR, targetR) => {
+      let pSum = 0;
+      let nSum = 0;
+      evsList.forEach(ev => {
+        const sc = (ev.score || 0) * 100;
+        if (sc > 0) pSum += sc;
+        else if (sc < 0) nSum += Math.abs(sc);
+      });
+      const reqDelta = targetR - startR;
+      let pMult = 1.0;
+      let nMult = 1.0;
+      if (pSum > 1e-5 && nSum > 1e-5) {
+        const swing = Math.max(Math.abs(reqDelta) + 4, Math.min(68, (pSum + nSum) * 1.25));
+        pMult = (0.5 * (swing + reqDelta)) / pSum;
+        nMult = (0.5 * (swing - reqDelta)) / nSum;
+      } else if (pSum > 1e-5) {
+        pMult = reqDelta / pSum;
+      } else if (nSum > 1e-5) {
+        nMult = -reqDelta / nSum;
+      }
+      return evsList.map(ev => {
+        const rawSc = (ev.score || 0) * 100;
+        let scaledSc;
+        if (pSum <= 1e-5 && nSum <= 1e-5) {
+          scaledSc = reqDelta / Math.max(1, evsList.length);
+        } else {
+          scaledSc = rawSc >= 0 ? rawSc * pMult : rawSc * nMult;
+        }
+        return { ...ev, scaled_score: scaledSc / 100, scaled_delta: scaledSc };
+      });
+    };
+
+    const rawAnchors = Array.isArray(opts?.stageAnchors)
+      ? opts.stageAnchors.filter(a => Number.isFinite(a?.fup) && Number.isFinite(a?.score)).sort((a, b) => a.fup - b.fup)
+      : [];
 
     // Construct full invariant timelineData across [startDay .. maxDay]
     const timelineData = [];
-    let currentRisk = baseRisk;
-
     const minDay = sortedDays[0] ?? 0;
     const startDay = minDay <= 0 ? minDay - 6 : -6;
+
+    const baselineEvs = (rawDaysMap.get(0) || []).map(ev => ({
+      ...ev,
+      scaled_score: ev.score || 0,
+      scaled_delta: (ev.score || 0) * 100,
+    }));
 
     timelineData.push({
       day: startDay,
       riskBefore: baseRisk,
       riskAfter: baseRisk,
       delta: 0,
-      events: daysMap.get(0) || [],
+      events: baselineEvs,
       isBaseline: true
     });
 
-    let runningAccumulator = baseRisk;
-    postDays.forEach((day, dayIdx) => {
-      const evs = daysMap.get(day);
-      let dayDelta = 0;
-      evs.forEach(e => { dayDelta += e.scaled_delta; });
+    let currentRisk = baseRisk;
 
-      const riskBefore = currentRisk;
-      let riskAfter;
-      if (dayIdx === postDays.length - 1) {
-        riskAfter = endScore;
-      } else {
-        runningAccumulator += dayDelta;
-        riskAfter = Math.max(1, Math.min(99, Math.round(runningAccumulator)));
+    if (rawAnchors.length >= 2) {
+      // Piecewise FUP-anchored trajectory: matches the exact FUP-relative cohort risk score at every stage!
+      const segments = [];
+      let prevFup = 0;
+      for (const anc of rawAnchors) {
+        if (anc.fup <= prevFup) continue;
+        segments.push({
+          fromFup: prevFup,
+          toFup: anc.fup,
+          targetRisk: Math.max(1, Math.min(99, Math.round(anc.score * 100))),
+        });
+        prevFup = anc.fup;
       }
-      currentRisk = riskAfter;
+      const lastAnchorFup = segments.length ? segments[segments.length - 1].toFup : 0;
+      const tailDays = postDays.filter(d => d > lastAnchorFup);
+      if (tailDays.length > 0) {
+        segments.push({
+          fromFup: lastAnchorFup,
+          toFup: tailDays[tailDays.length - 1],
+          targetRisk: endScore,
+        });
+      }
 
-      let mainEv = evs[0];
-      let maxAbs = Math.abs(mainEv.scaled_delta || 0);
-      evs.forEach(e => {
-        if (Math.abs(e.scaled_delta || 0) > maxAbs) {
-          maxAbs = Math.abs(e.scaled_delta || 0);
-          mainEv = e;
+      segments.forEach(seg => {
+        const segDays = postDays.filter(d => d > seg.fromFup && d <= seg.toFup);
+        if (segDays.length === 0) {
+          // No clinical events in this FUP interval: still reflect FUP-relative risk shift cleanly
+          if (seg.targetRisk !== currentRisk) {
+            const delta = seg.targetRisk - currentRisk;
+            timelineData.push({
+              day: seg.toFup,
+              riskBefore: Math.round(currentRisk),
+              riskAfter: seg.targetRisk,
+              delta,
+              events: [{
+                days_since_tpx: seg.toFup,
+                entity: 'Follow-up stage',
+                attribute: `Day ${seg.toFup} cohort baseline`,
+                value: `${seg.targetRisk}/100`,
+                score: delta / 100,
+                scaled_score: delta / 100,
+                scaled_delta: delta,
+              }],
+              mainEvent: {
+                days_since_tpx: seg.toFup,
+                entity: 'Follow-up stage',
+                attribute: `Day ${seg.toFup} cohort baseline`,
+                value: `${seg.targetRisk}/100`,
+                scaled_delta: delta,
+              },
+              isBaseline: false,
+            });
+            currentRisk = seg.targetRisk;
+          }
+          return;
         }
-      });
 
-      timelineData.push({
-        day: day,
-        riskBefore: Math.round(riskBefore),
-        riskAfter: Math.round(riskAfter),
-        delta: dayDelta,
-        events: evs,
-        mainEvent: mainEv,
-        isBaseline: false
+        const segRawEvs = [];
+        segDays.forEach(d => { segRawEvs.push(...rawDaysMap.get(d)); });
+        const segScaled = scaleIntervalEvents(segRawEvs, currentRisk, seg.targetRisk);
+        const segMap = new Map();
+        segScaled.forEach(ev => {
+          const d = ev.days_since_tpx;
+          if (!segMap.has(d)) segMap.set(d, []);
+          segMap.get(d).push(ev);
+        });
+
+        let acc = currentRisk;
+        segDays.forEach((day, idx) => {
+          const evs = segMap.get(day) || [];
+          let dayDelta = 0;
+          evs.forEach(e => { dayDelta += e.scaled_delta; });
+          const riskBefore = currentRisk;
+          let riskAfter;
+          if (idx === segDays.length - 1) {
+            riskAfter = seg.targetRisk;
+          } else {
+            acc += dayDelta;
+            riskAfter = Math.max(1, Math.min(99, Math.round(acc)));
+          }
+          currentRisk = riskAfter;
+
+          let mainEv = evs[0];
+          let maxAbs = Math.abs(mainEv?.scaled_delta || 0);
+          evs.forEach(e => {
+            if (Math.abs(e.scaled_delta || 0) > maxAbs) {
+              maxAbs = Math.abs(e.scaled_delta || 0);
+              mainEv = e;
+            }
+          });
+
+          timelineData.push({
+            day,
+            riskBefore: Math.round(riskBefore),
+            riskAfter: Math.round(riskAfter),
+            delta: riskAfter - riskBefore,
+            events: evs,
+            mainEvent: mainEv,
+            isBaseline: false,
+          });
+        });
       });
-    });
+    } else {
+      // Fallback single-interval scaling when no multi-FUP trajectory anchors are provided
+      const scaledPost = scaleIntervalEvents(postBaselineEvents, baseRisk, endScore);
+      const scaledMap = new Map();
+      scaledPost.forEach(ev => {
+        const d = ev.days_since_tpx;
+        if (!scaledMap.has(d)) scaledMap.set(d, []);
+        scaledMap.get(d).push(ev);
+      });
+      let runningAccumulator = baseRisk;
+      postDays.forEach((day, dayIdx) => {
+        const evs = scaledMap.get(day) || [];
+        let dayDelta = 0;
+        evs.forEach(e => { dayDelta += e.scaled_delta; });
+        const riskBefore = currentRisk;
+        let riskAfter;
+        if (dayIdx === postDays.length - 1) {
+          riskAfter = endScore;
+        } else {
+          runningAccumulator += dayDelta;
+          riskAfter = Math.max(1, Math.min(99, Math.round(runningAccumulator)));
+        }
+        currentRisk = riskAfter;
+
+        let mainEv = evs[0];
+        let maxAbs = Math.abs(mainEv?.scaled_delta || 0);
+        evs.forEach(e => {
+          if (Math.abs(e.scaled_delta || 0) > maxAbs) {
+            maxAbs = Math.abs(e.scaled_delta || 0);
+            mainEv = e;
+          }
+        });
+
+        timelineData.push({
+          day,
+          riskBefore: Math.round(riskBefore),
+          riskAfter: Math.round(riskAfter),
+          delta: dayDelta,
+          events: evs,
+          mainEvent: mainEv,
+          isBaseline: false,
+        });
+      });
+    }
 
     // Fixed X-Scale across the patient's FULL timeline so scrubbing the slider never rescales X!
     const maxDay = Math.max(sortedDays[sortedDays.length - 1] ?? 0, 0);

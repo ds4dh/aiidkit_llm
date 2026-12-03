@@ -146,6 +146,15 @@ window.AIIDKIT = (() => {
       percentile = Math.round((lowerCount / cohortPts.length) * 100);
     }
 
+    const taskLabel = _getTaskLabel(state.selectedTask);
+    const scoreInt = selRisk != null ? Math.round(selRisk * 100) : null;
+    const calPct = selCalib != null ? (selCalib * 100).toFixed(1) + '%' : null;
+    const stageNarrative = (scoreInt != null)
+      ? `At Day ${fup} (${state.selectedHorizon}-day horizon), the patient's score for ${taskLabel} is ${scoreInt}/100`
+        + (calPct ? ` (calibrated probability: ${calPct})` : '')
+        + `, placing them in the '${clusterName}' subgroup relative to the Day ${fup} reference cohort.`
+      : baseHoriz.narrative;
+
     return {
       ...baseHoriz,
       fup,
@@ -161,6 +170,7 @@ window.AIIDKIT = (() => {
       cluster_name: clusterName,
       cluster_color: clusterColor,
       percentile,
+      narrative: stageNarrative,
       events_with_scores: evsUpToFup,
     };
   }
@@ -177,12 +187,21 @@ window.AIIDKIT = (() => {
 
     const traj = _getActiveTrajectory();
     const day0Pt = traj.find(pt => pt.fup === 0) || traj[0];
-    const baselineScore = day0Pt?.tasks?.[state.selectedTask]?.risk_scores?.[`${state.selectedHorizon}d`];
+    const hKey = `${state.selectedHorizon}d`;
+    const baselineScore = day0Pt?.tasks?.[state.selectedTask]?.risk_scores?.[hKey];
+    const stageAnchors = traj
+      .map(pt => ({
+        fup: Number(pt.fup),
+        score: pt.tasks?.[state.selectedTask]?.risk_scores?.[hKey],
+      }))
+      .filter(a => Number.isFinite(a.fup) && Number.isFinite(a.score))
+      .sort((a, b) => a.fup - b.fup);
     return {
       fullEvents,
       visibleEvents: fullEvents.filter(e => parseFloat(e.days_since_tpx ?? 0) <= state.selectedFup),
       finalFullScore,
       baselineScore,
+      stageAnchors,
       cutoffFup: state.selectedFup,
     };
   }
@@ -474,6 +493,7 @@ window.AIIDKIT = (() => {
         window.AIIDKIT_CHARTS?.drawRiskTimelineGraph?.(tlCtx.fullEvents, tlCtx.finalFullScore, state.selectedTask, {
           cutoffFup: tlCtx.cutoffFup,
           baselineScore: tlCtx.baselineScore,
+          stageAnchors: tlCtx.stageAnchors,
         });
       }
       return;
@@ -569,6 +589,7 @@ window.AIIDKIT = (() => {
       window.AIIDKIT_CHARTS?.drawRiskTimelineGraph?.(tlCtx.fullEvents, tlCtx.finalFullScore, state.selectedTask, {
         cutoffFup: tlCtx.cutoffFup,
         baselineScore: tlCtx.baselineScore,
+        stageAnchors: tlCtx.stageAnchors,
       });
     } else {
       const activePred = getActiveTaskPrediction();
