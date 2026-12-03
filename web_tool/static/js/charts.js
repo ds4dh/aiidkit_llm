@@ -511,19 +511,19 @@ window.AIIDKIT_CHARTS = (() => {
       tip = d3.select(container).append('div').attr('class', 'umap-tooltip');
     }
 
-    // 1. Draw longitudinal patient trajectory across FUP landmarks if enabled
-    if (_showTrajectory && activeTraj.length > 1) {
+    // 1. Draw longitudinal patient trajectory across past FUP landmarks only (up to activeFup star)
+    const pastTraj = activeTraj.filter(pt => pt.fup <= activeFup);
+    if (_showTrajectory && pastTraj.length > 1) {
       const trajG = _umapPatientG.append('g').attr('class', 'umap-trajectory-layer');
 
-      // Draw segment-by-segment lines (solid up to activeFup, dashed after activeFup)
-      for (let i = 0; i < activeTraj.length - 1; i++) {
-        const p1 = activeTraj[i];
-        const p2 = activeTraj[i + 1];
+      // Draw solid segment-by-segment lines up to activeFup
+      for (let i = 0; i < pastTraj.length - 1; i++) {
+        const p1 = pastTraj[i];
+        const p2 = pastTraj[i + 1];
         const x1 = sx(p1.umap_x);
         const y1 = sy(p1.umap_y);
         const x2 = sx(p2.umap_x);
         const y2 = sy(p2.umap_y);
-        const isPast = p2.fup <= activeFup;
 
         // Subtle high-contrast halo under segment
         trajG.append('line')
@@ -532,9 +532,9 @@ window.AIIDKIT_CHARTS = (() => {
           .attr('x1', x1).attr('y1', y1)
           .attr('x2', x2).attr('y2', y2)
           .attr('stroke', haloStroke)
-          .attr('stroke-width', isPast ? 5.2 : 3.8)
+          .attr('stroke-width', 5.2)
           .attr('stroke-linecap', 'round')
-          .attr('opacity', isPast ? 0.75 : 0.45);
+          .attr('opacity', 0.75);
 
         trajG.append('line')
           .datum({ p1, p2 })
@@ -542,19 +542,18 @@ window.AIIDKIT_CHARTS = (() => {
           .attr('x1', x1).attr('y1', y1)
           .attr('x2', x2).attr('y2', y2)
           .attr('stroke', pathColor)
-          .attr('stroke-width', isPast ? 2.6 : 1.9)
-          .attr('stroke-dasharray', isPast ? 'none' : '4,4')
+          .attr('stroke-width', 2.6)
+          .attr('stroke-dasharray', 'none')
           .attr('stroke-linecap', 'round')
-          .attr('opacity', isPast ? 0.95 : 0.65)
-          .attr('marker-end', isPast ? 'url(#umap-traj-arrow)' : null);
+          .attr('opacity', 0.95)
+          .attr('marker-end', 'url(#umap-traj-arrow)');
       }
 
-      // Draw clickable milestone nodes at each non-active FUP landmark
-      activeTraj.forEach(pt => {
+      // Draw clickable milestone nodes at each past FUP landmark (strictly before activeFup)
+      pastTraj.forEach(pt => {
         if (pt.fup === activeFup) return;
         const mx = sx(pt.umap_x);
         const my = sy(pt.umap_y);
-        const isPast = pt.fup < activeFup;
         const nodeR = Math.max(4.8, _umapDotR * 1.15);
 
         const mGroup = trajG.append('g')
@@ -572,10 +571,10 @@ window.AIIDKIT_CHARTS = (() => {
         const mCircle = mGroup.append('circle')
           .attr('cx', 0).attr('cy', 0)
           .attr('r', nodeR)
-          .attr('fill', isPast ? '#FFD700' : (isLight ? '#FFFFFF' : '#1E222B'))
-          .attr('stroke', isPast ? starStroke : pathColor)
+          .attr('fill', '#FFD700')
+          .attr('stroke', starStroke)
           .attr('stroke-width', 2)
-          .attr('opacity', isPast ? 0.95 : 0.78);
+          .attr('opacity', 0.95);
 
         // Compact day label next to milestone node
         const lblText = `${pt.fup}d`;

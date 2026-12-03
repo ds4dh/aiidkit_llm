@@ -226,7 +226,12 @@ def _build_inference_sample(
 
 
 def parse_clusters_into_risk_groups(cluster_rates: list) -> dict:
-    """Partitions HDBSCAN clusters into binary High-risk (0) vs Low-risk (1) groups via Otsu/Fisher-Jenks."""
+    """Partitions HDBSCAN clusters into 3 risk tiers via exact 3-class weighted Fisher-Jenks / Otsu:
+      - 0: High risk (top cluster(s))
+      - 2: Medium risk (intermediate cluster(s))
+      - 1: Low risk (bottom cluster(s))
+    Falls back to binary High (0) vs Low (1) only when fewer than 3 clusters exist.
+    """
     if not cluster_rates:
         return {}
     normalized = [
@@ -240,22 +245,40 @@ def parse_clusters_into_risk_groups(cluster_rates: list) -> dict:
     if k == 2:
         return {sorted_clusters[0][0]: 0, sorted_clusters[1][0]: 1}
 
+    total_n = float(sum(c for _, _, c in sorted_clusters))
+    global_mean = sum(r * c for _, r, c in sorted_clusters) / total_n
+
     best_score = -1.0
-    best_split = 1
-    for split_idx in range(1, k):
-        high_part = sorted_clusters[:split_idx]
-        low_part = sorted_clusters[split_idx:]
-        n_a = sum(c for _, _, c in high_part)
-        n_b = sum(c for _, _, c in low_part)
-        if n_a == 0 or n_b == 0:
-            continue
-        r_a = sum(r * c for _, r, c in high_part) / float(n_a)
-        r_b = sum(r * c for _, r, c in low_part) / float(n_b)
-        score = ((n_a * n_b) / float(n_a + n_b)) * ((r_a - r_b) ** 2)
-        if score > best_score:
-            best_score = score
-            best_split = split_idx
-    return {cid: (0 if rank < best_split else 1) for rank, (cid, _, _) in enumerate(sorted_clusters)}
+    best_s1, best_s2 = 1, k - 1
+    for s1 in range(1, k - 1):
+        high_part = sorted_clusters[:s1]
+        n_h = float(sum(c for _, _, c in high_part))
+        r_h = sum(r * c for _, r, c in high_part) / n_h
+        for s2 in range(s1 + 1, k):
+            med_part = sorted_clusters[s1:s2]
+            low_part = sorted_clusters[s2:]
+            n_m = float(sum(c for _, _, c in med_part))
+            n_l = float(sum(c for _, _, c in low_part))
+            r_m = sum(r * c for _, r, c in med_part) / n_m
+            r_l = sum(r * c for _, r, c in low_part) / n_l
+            score = (
+                n_h * ((r_h - global_mean) ** 2)
+                + n_m * ((r_m - global_mean) ** 2)
+                + n_l * ((r_l - global_mean) ** 2)
+            )
+            if score > best_score:
+                best_score = score
+                best_s1, best_s2 = s1, s2
+
+    result = {}
+    for rank, (cid, _, _) in enumerate(sorted_clusters):
+        if rank < best_s1:
+            result[cid] = 0  # High risk
+        elif rank < best_s2:
+            result[cid] = 2  # Medium risk
+        else:
+            result[cid] = 1  # Low risk
+    return result
 
 
 def _events_signature(events: list[dict]) -> str:
@@ -445,7 +468,11 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
         )
         cluster_labels = clusterer.fit_predict(cluster_input)
         unique_labels = [int(l) for l in np.unique(cluster_labels) if l != -1]
-        if len(unique_labels) < 2 and n_patients >= 4:
+        if len(unique_labels) < 3 and n_patients >= 6:
+            km = KMeans(n_clusters=3, n_init=10, random_state=42)
+            cluster_labels = km.fit_predict(cluster_input)
+            unique_labels = [0, 1, 2]
+        elif len(unique_labels) < 2 and n_patients >= 4:
             km = KMeans(n_clusters=2, n_init=10, random_state=42)
             cluster_labels = km.fit_predict(cluster_input)
             unique_labels = [0, 1]
@@ -484,11 +511,15 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
                         nearest_idx = non_noise_idx[int(np.argmin(dists))]
                         ui_cluster_labels.append(label_map[int(cluster_labels[nearest_idx])])
                     else:
-                        ui_cluster_labels.append(0 if probs[i, horizon_idx] >= 0.50 else 1)
+                        p_val = probs[i, horizon_idx]
+                        ui_cluster_labels.append(0 if p_val >= 0.66 else (1 if p_val <= 0.33 else 2))
                 else:
                     ui_cluster_labels.append(label_map[int(l)])
         else:
-            ui_cluster_labels = [0 if probs[i, horizon_idx] >= 0.50 else 1 for i in range(n_patients)]
+            ui_cluster_labels = [
+                0 if probs[i, horizon_idx] >= 0.66 else (1 if probs[i, horizon_idx] <= 0.33 else 2)
+                for i in range(n_patients)
+            ]
 
         unique_cids = sorted(set(ui_cluster_labels))
         cluster_sizes = defaultdict(int)
@@ -552,7 +583,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
             }
 
             cluster_profiles = {}
-            for c_id in (0, 1):
+            for c_id in (0, 2, 1):
                 if c_id not in unique_cids:
                     continue
                 uncensored_labels = [
