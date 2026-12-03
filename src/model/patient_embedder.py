@@ -378,6 +378,22 @@ class PatientEmbeddingModelFactory:
                 static_fusion_proj,
             ).to(dtype=model.dtype, device=model.device)
 
+        recency_windows = (
+            getattr(custom_embed, "recency_pool_windows", None)
+            or (config_dict or {}).get("recency_pool_windows", None)
+        )
+        if task == "classification" and recency_windows:
+            win_list = [int(w) for w in recency_windows]
+            rec_in_dim = len(win_list) * hidden_size
+            rec_out_proj = nn.Linear(rec_in_dim, hidden_size)
+            nn.init.zeros_(rec_out_proj.weight)
+            nn.init.zeros_(rec_out_proj.bias)
+            model.recency_pool_windows = win_list
+            model.recency_cls_fusion = nn.Sequential(
+                nn.LayerNorm(rec_in_dim),
+                rec_out_proj,
+            ).to(dtype=model.dtype, device=model.device)
+
         use_landmark_time_skip = bool(
             getattr(custom_embed, "use_landmark_time_skip", False)
             or (config_dict or {}).get("use_landmark_time_skip", False)
@@ -680,10 +696,12 @@ class PatientEmbeddingModelFactory:
                 static_ctx = getattr(self.patient_embedder, "_last_static_context", None)
                 lm_ctx = getattr(self.patient_embedder, "_last_landmark_context", None)
                 lm_fup = getattr(self.patient_embedder, "_last_landmark_fup", None)
+                rel_days = getattr(self.patient_embedder, "_last_rel_days", None)
                 has_cond_fusion = (
                     (static_ctx is not None and hasattr(self, "static_cls_fusion"))
                     or (lm_ctx is not None and hasattr(self, "landmark_cls_fusion"))
                     or (lm_fup is not None and hasattr(self, "landmark_time_cls_fusion"))
+                    or (rel_days is not None and hasattr(self, "recency_cls_fusion"))
                     or hasattr(self, "shared_attn_pooler")
                     or hasattr(self, "task_query_head")
                 )
@@ -704,6 +722,27 @@ class PatientEmbeddingModelFactory:
                         pooled = (last_hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
                     else:
                         pooled = last_hidden.mean(dim=1)
+                    if rel_days is not None and hasattr(self, "recency_cls_fusion"):
+                        base_valid = (
+                            attn_mask.to(device=last_hidden.device).bool()
+                            if attn_mask is not None
+                            else torch.ones(last_hidden.shape[:2], device=last_hidden.device, dtype=torch.bool)
+                        )
+                        rel_d = rel_days.to(device=last_hidden.device)
+                        win_chunks = []
+                        for w_days in self.recency_pool_windows:
+                            w_mask = base_valid & (rel_d <= float(w_days))
+                            w_count = w_mask.sum(dim=1, keepdim=True)
+                            w_sum = (last_hidden * w_mask.unsqueeze(-1).to(dtype=last_hidden.dtype)).sum(dim=1)
+                            w_mean = torch.where(
+                                w_count > 0,
+                                w_sum / w_count.clamp(min=1).to(dtype=last_hidden.dtype),
+                                pooled,
+                            )
+                            win_chunks.append(w_mean)
+                        rec_cat = torch.cat(win_chunks, dim=-1)
+                        rec_dtype = self.recency_cls_fusion[0].weight.dtype
+                        pooled = pooled + self.recency_cls_fusion(rec_cat.to(dtype=rec_dtype)).to(dtype=pooled.dtype)
                     if hasattr(self, "shared_attn_pooler"):
                         st_tokens = getattr(self.patient_embedder, "_last_static_tokens", None)
                         st_mask = getattr(self.patient_embedder, "_last_static_mask", None)
@@ -1150,6 +1189,7 @@ class PatientEmbeddingLayer(nn.Module):
         use_task_attention_pooling: bool = False,
         use_landmark_time_skip: bool = False,
         use_shared_attention_pooling: bool = False,
+        recency_pool_windows: list[int] | None = None,
         landmark_summary_group_dims: list[int] | None = None,
         landmark_bottleneck_dim: int | None = None,
         landmark_dropout: float | None = None,
@@ -1170,6 +1210,7 @@ class PatientEmbeddingLayer(nn.Module):
         self.use_task_attention_pooling = bool(use_task_attention_pooling)
         self.use_landmark_time_skip = bool(use_landmark_time_skip)
         self.use_shared_attention_pooling = bool(use_shared_attention_pooling)
+        self.recency_pool_windows = [int(w) for w in recency_pool_windows] if recency_pool_windows else []
         self.landmark_summary_group_dims = [int(d) for d in landmark_summary_group_dims] if landmark_summary_group_dims else None
         self.landmark_bottleneck_dim = int(landmark_bottleneck_dim) if landmark_bottleneck_dim is not None else None
         self.landmark_dropout = float(landmark_dropout) if landmark_dropout is not None else max(0.1, float(dropout_prob))
@@ -1295,9 +1336,12 @@ class PatientEmbeddingLayer(nn.Module):
         x = self.eav_projector(torch.cat(eav_embeds, dim=-1))
         x = self.aggregated_embedding_hook(x)  # for captum analysis
         x = x.to(kwargs[self.time_key].device)
+        times = kwargs[self.time_key]
         lm_fup = kwargs.get("landmark_fup")
-        self._last_landmark_fup = lm_fup if lm_fup is not None else kwargs[self.time_key].max(dim=1).values
-        x = self.add_time_embeddings(x, kwargs[self.time_key], landmark_fup=lm_fup)
+        t_ref_1d = lm_fup.to(device=times.device, dtype=times.dtype) if lm_fup is not None else times.max(dim=1).values
+        self._last_landmark_fup = t_ref_1d
+        self._last_rel_days = torch.clamp(t_ref_1d.view(-1, 1) - times, min=0.0)
+        x = self.add_time_embeddings(x, times, landmark_fup=lm_fup)
 
         if self.use_static_conditioning and self.static_encoder is not None and "static_entity_id" in kwargs:
             static_ctx, gamma, beta = self._encode_static_eav(kwargs)
