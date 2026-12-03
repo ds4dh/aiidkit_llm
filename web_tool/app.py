@@ -161,6 +161,119 @@ def _pool_model_embeddings(model, outputs, attn_mask):
     return pooled.float()
 
 
+def _estimate_numeric_from_bin(attr: str, raw_val) -> float | None:
+    """Resolve a numeric value directly or from the midpoint of its `_REAL_BIN_INT` quantile bin."""
+    try:
+        v = float(raw_val)
+        if np.isfinite(v):
+            return v
+    except (TypeError, ValueError):
+        pass
+    bins = (_REAL_BIN_INT or {}).get(attr)
+    if not bins or not isinstance(bins, dict):
+        return None
+    idx = None
+    val_str = str(raw_val).strip()
+    for i, lbl in enumerate(BIN_LABELS):
+        if lbl.lower() == val_str.lower():
+            idx = i
+            break
+    if idx is None:
+        return None
+    lefts = bins.get("left") or []
+    rights = bins.get("right") or []
+    if idx < len(lefts) and idx < len(rights):
+        lo, hi = float(lefts[idx]), float(rights[idx])
+        if np.isfinite(lo) and np.isfinite(hi):
+            return 0.5 * (lo + hi)
+    return None
+
+
+def _augment_causal_landmark_events(evs_f: list[dict], fup_day: float) -> list[dict]:
+    """Append strictly causal derived landmark tokens matching `src/data/dynamic_store.py`.
+
+    Uses ONLY events already truncated to `days_since_tpx <= fup_day` (zero future leakage):
+      - `Patient vitals / Transplant age (years)`
+      - `Patient vitals / Patient age (years)` (when baseline age is known)
+      - `Active medication / Active (<category>)` for medications started <= fup_day and not stopped <= fup_day
+    """
+    fup_d = max(0.0, float(fup_day))
+    elapsed_years = fup_d / 365.25
+    out = list(evs_f)
+
+    has_tpx_age = any(
+        e.get("attribute") == "Transplant age (years)" and float(e.get("days_since_tpx", -1)) == fup_d
+        for e in evs_f
+    )
+    has_pat_age = any(
+        e.get("attribute") == "Patient age (years)" and float(e.get("days_since_tpx", -1)) == fup_d
+        for e in evs_f
+    )
+
+    if not has_tpx_age:
+        out.append({
+            "days_since_tpx": fup_d,
+            "entity": "Patient vitals",
+            "attribute": "Transplant age (years)",
+            "value": f"{elapsed_years:.2f}",
+            "_derived": True,
+        })
+
+    if not has_pat_age:
+        base_age = None
+        for e in evs_f:
+            if e.get("entity") == "Patient info" and e.get("attribute") == "Age at transplant (years)":
+                base_age = _estimate_numeric_from_bin("Age at transplant (years)", e.get("value"))
+                if base_age is not None:
+                    break
+        if base_age is not None:
+            out.append({
+                "days_since_tpx": fup_d,
+                "entity": "Patient vitals",
+                "attribute": "Patient age (years)",
+                "value": f"{base_age + elapsed_years:.2f}",
+                "_derived": True,
+            })
+
+    # Causal active medication snapshot from Start/Stop pairs strictly within evs_f (t <= fup_d)
+    med_state: dict[tuple[str, str], tuple[float, bool]] = {}
+    for e in sorted(evs_f, key=lambda x: float(x.get("days_since_tpx", 0.0))):
+        if e.get("entity") != "Medication":
+            continue
+        t_ev = float(e.get("days_since_tpx", 0.0))
+        if t_ev > fup_d:
+            continue
+        attr = str(e.get("attribute", ""))
+        drug = str(e.get("value", "")).strip()
+        if not drug:
+            continue
+        if attr.startswith("Start (") and attr.endswith(")"):
+            cat = attr[len("Start ("):-1]
+            med_state[(cat, drug)] = (t_ev, True)
+        elif attr.startswith("Stop (") and attr.endswith(")"):
+            cat = attr[len("Stop ("):-1]
+            med_state[(cat, drug)] = (t_ev, False)
+
+    existing_active = {
+        (e.get("attribute"), e.get("value"))
+        for e in evs_f
+        if e.get("entity") == "Active medication" and float(e.get("days_since_tpx", -1)) == fup_d
+    }
+    for (cat, drug), (_, is_active) in sorted(med_state.items()):
+        if not is_active:
+            continue
+        act_attr = f"Active ({cat})"
+        if (act_attr, drug) not in existing_active:
+            out.append({
+                "days_since_tpx": fup_d,
+                "entity": "Active medication",
+                "attribute": act_attr,
+                "value": drug,
+                "_derived": True,
+            })
+    return out
+
+
 def _build_inference_sample(
     proc: dict,
     raw_events: list[dict],
@@ -188,8 +301,13 @@ def _build_inference_sample(
         return sample, list(range(len(raw_events)))
 
     static_ents = STATIC_ENTITY_SET | {"Patient", "Donor"}
-    st_idx = [i for i, e in enumerate(raw_events) if e.get("entity") in static_ents]
-    dyn_idx = [i for i, e in enumerate(raw_events) if e.get("entity") not in static_ents]
+    def _is_static_row(e: dict) -> bool:
+        if e.get("attribute") == "Hosp. stay duration so far (days)":
+            return False  # dynamic landmark token in dynamic_store.py when separate_static=True
+        return e.get("entity") in static_ents
+
+    st_idx = [i for i, e in enumerate(raw_events) if _is_static_row(e)]
+    dyn_idx = [i for i, e in enumerate(raw_events) if not _is_static_row(e)]
 
     if dyn_idx:
         d_ent, d_attr, d_val, d_vnum, d_t = ent_ids[dyn_idx], attr_ids[dyn_idx], val_ids[dyn_idx], val_nums[dyn_idx], times[dyn_idx]
@@ -1051,15 +1169,16 @@ def _compute_domain_trajectory_real(
 
     for f_step in fup_steps:
         evs_f = _truncate_events_for_fup(full_events, f_step)
+        evs_f_aug = _augment_causal_landmark_events(evs_f, f_step)
         truncated_lists.append(evs_f)
         batch_raw = {
-            "entity":    [e["entity"] for e in evs_f],
-            "attribute": [e["attribute"] for e in evs_f],
-            "value":     [e["value"] for e in evs_f],
-            "time":      [e.get("days_since_tpx", 0.0) for e in evs_f],
+            "entity":    [e["entity"] for e in evs_f_aug],
+            "attribute": [e["attribute"] for e in evs_f_aug],
+            "value":     [e["value"] for e in evs_f_aug],
+            "time":      [e.get("days_since_tpx", 0.0) for e in evs_f_aug],
         }
         processed_rows.append((
-            evs_f,
+            evs_f_aug,
             preprocess_events_batch(
                 {k: [v] for k, v in batch_raw.items()},
                 vocab=_REAL_VOCAB,
@@ -1153,11 +1272,12 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
     if cached_ig is not None:
         return cached_ig
 
+    evs_aug = _augment_causal_landmark_events(events, active_fup)
     batch_raw = {
-        "entity":    [e["entity"] for e in events],
-        "attribute": [e["attribute"] for e in events],
-        "value":     [e["value"] for e in events],
-        "time":      [e.get("days_since_tpx", 0.0) for e in events],
+        "entity":    [e["entity"] for e in evs_aug],
+        "attribute": [e["attribute"] for e in evs_aug],
+        "value":     [e["value"] for e in evs_aug],
+        "time":      [e.get("days_since_tpx", 0.0) for e in evs_aug],
     }
     processed = preprocess_events_batch(
         {k: [v] for k, v in batch_raw.items()},
@@ -1166,6 +1286,7 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
         bin_labels=BIN_LABELS,
         time_mapping=CONFIG.TIME_MAPPING,
         eav_mappings=CONFIG.EAV_MAPPINGS,
+        bin_bounds=compute_bin_bounds(_REAL_BIN_INT),
     )
 
     event_scores_by_col: dict[int, np.ndarray] = {}
@@ -1182,7 +1303,7 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
             n_steps = int(cfg_ig_steps) if cfg_ig_steps else (32 if device_type == "cuda" else 16)
 
             use_static_cond = bool(dom.get("use_static_cond", False))
-            sample, dyn_idx = _build_inference_sample(processed, events, collator.label_keys, use_static_cond)
+            sample, dyn_idx = _build_inference_sample(processed, evs_aug, collator.label_keys, use_static_cond)
             n_dyn = len(dyn_idx)
 
             batch = collator.torch_call([sample])
@@ -1245,7 +1366,8 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
                                 copy_n = min(n_dyn, max(0, len(token_attr) - 2))
                                 dyn_aligned[:copy_n] = token_attr[1 : 1 + copy_n]
                             for di, orig_i in enumerate(dyn_idx):
-                                aligned[orig_i] = dyn_aligned[di]
+                                if orig_i < n_events:
+                                    aligned[orig_i] = dyn_aligned[di]
                         event_scores_by_col[col_idx] = aligned
             finally:
                 hook_handle.remove()
