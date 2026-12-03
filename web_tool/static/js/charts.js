@@ -154,8 +154,8 @@ window.AIIDKIT_CHARTS = (() => {
   }
 
   function _computeUMAPDomains(cohortData, globalBounds) {
-    const fupBounds = cohortData?.fup_umap_bounds;
-    const bounds = fupBounds || globalBounds || _lastGlobalBounds || cohortData?.global_umap_bounds;
+    // Use common global 2nd-98th percentile bounds across all FUPs so the frame never jumps on slider scrub
+    const bounds = globalBounds || _lastGlobalBounds || cohortData?.global_umap_bounds;
     const pts = cohortData?.patients || [];
     const xs = pts.map(d => d.umap_x);
     const ys = pts.map(d => d.umap_y);
@@ -163,13 +163,6 @@ window.AIIDKIT_CHARTS = (() => {
     let maxX = bounds?.max_x != null ? bounds.max_x : (d3.max(xs) ?? 1);
     let minY = bounds?.min_y != null ? bounds.min_y : (d3.min(ys) ?? -1);
     let maxY = bounds?.max_y != null ? bounds.max_y : (d3.max(ys) ?? 1);
-    // Keep the active patient star in frame without letting extreme cohort outliers squish the bulk
-    if (_lastPatientCoords && Number.isFinite(_lastPatientCoords.umapX) && Number.isFinite(_lastPatientCoords.umapY)) {
-      minX = Math.min(minX, _lastPatientCoords.umapX);
-      maxX = Math.max(maxX, _lastPatientCoords.umapX);
-      minY = Math.min(minY, _lastPatientCoords.umapY);
-      maxY = Math.max(maxY, _lastPatientCoords.umapY);
-    }
     const px = ((maxX - minX) || 1) * 0.10;
     const py = ((maxY - minY) || 1) * 0.10;
     return {
@@ -291,13 +284,8 @@ window.AIIDKIT_CHARTS = (() => {
       initUMAP(cohortData, globalBounds);
       return;
     }
-    const { xDomain, yDomain } = _computeUMAPDomains(cohortData, globalBounds);
-    _umapScaleX.domain(xDomain);
-    _umapScaleY.domain(yDomain);
-    _umapCurScaleX = _umapScaleX;
-    _umapCurScaleY = _umapScaleY;
-    const sx = _umapCurScaleX;
-    const sy = _umapCurScaleY;
+    const sx = _umapCurScaleX || _umapScaleX;
+    const sy = _umapCurScaleY || _umapScaleY;
     _umapData = cohortData.patients || [];
     const container = document.getElementById('umap-svg-container');
     if (!container) return;

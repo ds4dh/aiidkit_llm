@@ -666,7 +666,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v14_cosine_umap_fup_bounds",
+        "version": "v15_cosine_global_p2_98",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
@@ -752,10 +752,10 @@ def _load_or_build_domain_from_embeddings(
     all_x_np = stacked_coords[:, 0]
     all_y_np = stacked_coords[:, 1]
     bounds = {
-        "min_x": round(float(np.percentile(all_x_np, 0.5)), 3),
-        "max_x": round(float(np.percentile(all_x_np, 99.5)), 3),
-        "min_y": round(float(np.percentile(all_y_np, 0.5)), 3),
-        "max_y": round(float(np.percentile(all_y_np, 99.5)), 3),
+        "min_x": round(float(np.percentile(all_x_np, 2.0)), 3),
+        "max_x": round(float(np.percentile(all_x_np, 98.0)), 3),
+        "min_y": round(float(np.percentile(all_y_np, 2.0)), 3),
+        "max_y": round(float(np.percentile(all_y_np, 98.0)), 3),
     }
     dom["global_umap_bounds"] = bounds
 
