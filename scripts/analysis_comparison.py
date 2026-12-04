@@ -1474,8 +1474,8 @@ def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
 
     test_rows_info = [
         ("PR-AUC test", "PR-AUC"),
-        ("Spec@80% test", "Spec@80%Sens"),
         ("NB test", "Net Benefit"),
+        ("Spec@80% test", "Spec@80%Sens"),
     ]
     sub_baselines = [MODEL_DISPLAY_MAP[m] for m in CONTENDER_MODELS]
     y_positions = [0.0] if len(sub_baselines) <= 1 else list(np.linspace(0.65, -0.65, len(sub_baselines)))
@@ -1535,7 +1535,7 @@ def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
                         winner_token = str(cache_dict.get(cache_key, "Tie"))
 
                     if winner_token == PROPOSED_DISP:
-                        face_c, edge_c, alpha_v = PROPOSED_COLOR, "#b71c1c", 0.85
+                        face_c, edge_c, alpha_v = PROPOSED_COLOR, "#333333", 0.85
                     elif winner_token in sub_baselines:
                         full_name = BASELINE_FULL_NAME_MAP.get(winner_token, winner_token)
                         face_c, edge_c, alpha_v = COLORS.get(full_name, "#f0f0f0"), "#333333", 0.85
