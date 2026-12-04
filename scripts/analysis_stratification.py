@@ -669,7 +669,10 @@ def export_exact_cluster_comparison_csv(
     formatted_task_title = task_key.replace('_', ' ').capitalize()
     horizons_to_check = list(horizons_to_check) if horizons_to_check else [30, 60, 90]
     scalar_cols = ["patientid", *[c for c in ("fup", *[f"label_{task_key}_{h:04d}d" for h in horizons_to_check]) if c in base_test_ds.column_names]]
-    df_test_full = base_test_ds.select_columns(scalar_cols).to_pandas()
+    if hasattr(base_test_ds, "select_columns"):
+        df_test_full = base_test_ds.select_columns(scalar_cols).to_pandas()
+    else:
+        df_test_full = pd.DataFrame({c: base_test_ds[c] for c in scalar_cols})
     if "fup" in df_test_full.columns:
         df_test_base = df_test_full[df_test_full["fup"] == BASE_FUP_FOR_PREDICTION].drop_duplicates("patientid")
     else:
@@ -906,7 +909,10 @@ def _load_longitudinal_test_labels(data_dir_split: Path, all_fups: list[int], la
                 return None
             test_ds = ds_dict["test"]
             avail_cols = [c for c in cols_to_read if c in test_ds.column_names]
-            df = test_ds.select_columns(avail_cols).to_pandas()
+            if hasattr(test_ds, "select_columns"):
+                df = test_ds.select_columns(avail_cols).to_pandas()
+            else:
+                df = pd.DataFrame({c: test_ds[c] for c in avail_cols})
             df["fup"] = fup
             return df
         except Exception:
