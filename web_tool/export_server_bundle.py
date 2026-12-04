@@ -56,7 +56,9 @@ import config as CONFIG
 from bundle_io import (
     BIN_LABELS,
     compute_bin_bounds,
+    detect_checkpoint_features,
     detect_static_conditioning,
+    pool_model_embeddings,
     preprocess_events_batch,
     sanitize_run_metadata,
     serialize_bin_intervals,
@@ -389,7 +391,10 @@ def _export_single_domain_on_device(
 
     use_num_emb = bool(clean_run_meta.get("use_numerical_embedding", True))
     use_static_cond = detect_static_conditioning(clean_run_meta)
+    use_rel_time, rec_windows = detect_checkpoint_features(ckpt_dir, clean_run_meta)
     clean_run_meta["use_static_conditioning"] = use_static_cond
+    clean_run_meta["use_relative_time"] = use_rel_time
+    clean_run_meta["recency_pool_windows"] = rec_windows
     model_args = {"num_labels": num_labels, "problem_type": problem_type}
     if device == "cpu":
         model_args["dtype"] = "float32"
@@ -403,6 +408,8 @@ def _export_single_domain_on_device(
             "time_mapping": CONFIG.TIME_MAPPING,
             "use_numerical_embedding": use_num_emb,
             "use_static_conditioning": use_static_cond,
+            "use_relative_time": use_rel_time,
+            "recency_pool_windows": rec_windows,
         },
         model_args=model_args,
         enforce_monotonicity=enforce_monotonicity,
@@ -441,19 +448,8 @@ def _export_single_domain_on_device(
                     out = model(input_dict=inp, attention_mask=am, output_hidden_states=need_embs)
                 logits_chunks.append(out.logits.float().cpu().numpy())
                 if need_embs:
-                    lh = out.hidden_states[-1]
-                    if pooling_mode == "last":
-                        sl = am.sum(dim=1).clamp(min=1) - 1
-                        bi = torch.arange(lh.size(0), device=lh.device)
-                        pooled = lh[bi, sl]
-                    else:
-                        m = am.unsqueeze(-1)
-                        pooled = (lh * m).sum(dim=1) / m.sum(dim=1).clamp(min=1e-9)
-                    static_ctx = getattr(model.patient_embedder, "_last_static_context", None)
-                    if static_ctx is not None and hasattr(model, "static_cls_fusion"):
-                        fusion_dtype = model.static_cls_fusion[0].weight.dtype
-                        pooled = pooled + model.static_cls_fusion(static_ctx.to(dtype=fusion_dtype)).to(dtype=pooled.dtype)
-                    emb_chunks.append(pooled.float().cpu().numpy())
+                    pooled = pool_model_embeddings(model, out, am)
+                    emb_chunks.append(pooled.cpu().numpy())
         return np.vstack(logits_chunks), (np.vstack(emb_chunks) if need_embs else None)
 
     # 1. Fit L2-Platt scaling per head on validation FUPs

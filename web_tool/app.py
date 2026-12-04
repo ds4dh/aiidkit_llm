@@ -45,7 +45,9 @@ from bundle_io import (
     BIN_LABELS,
     build_vocabulary_concept_bank,
     compute_bin_bounds,
+    detect_checkpoint_features,
     detect_static_conditioning,
+    pool_model_embeddings,
     estimate_imminence_from_calibrated_probs,
     load_bin_intervals_json,
     load_cohort_embeddings_npz,
@@ -143,22 +145,7 @@ def _apply_platt_matrix(logits_mat: np.ndarray, cols: list[int], platt_map: dict
 
 
 def _pool_model_embeddings(model, outputs, attn_mask):
-    import torch
-
-    last_hidden = outputs.hidden_states[-1]
-    pooling_mode = getattr(getattr(model, "config", None), "classifier_pooling", "mean")
-    if pooling_mode == "last":
-        seq_lens = attn_mask.sum(dim=1).clamp(min=1) - 1
-        batch_idx = torch.arange(last_hidden.size(0), device=last_hidden.device)
-        pooled = last_hidden[batch_idx, seq_lens]
-    else:
-        mask = attn_mask.unsqueeze(-1)
-        pooled = (last_hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
-    static_ctx = getattr(getattr(model, "patient_embedder", None), "_last_static_context", None)
-    if static_ctx is not None and hasattr(model, "static_cls_fusion"):
-        fusion_dtype = model.static_cls_fusion[0].weight.dtype
-        pooled = pooled + model.static_cls_fusion(static_ctx.to(dtype=fusion_dtype)).to(dtype=pooled.dtype)
-    return pooled.float()
+    return pool_model_embeddings(model, outputs, attn_mask)
 
 
 def _estimate_numeric_from_bin(attr: str, raw_val) -> float | None:
@@ -279,6 +266,7 @@ def _build_inference_sample(
     raw_events: list[dict],
     label_keys: list[str],
     use_static_cond: bool,
+    fup_day: float | None = None,
 ) -> tuple[dict, list[int]]:
     """Build a collator-ready sample dict, separating static tokens when StaticContextEncoder is enabled."""
     ent_ids = np.asarray(proc["entity_id"][0], dtype=np.int64)
@@ -338,6 +326,8 @@ def _build_inference_sample(
         "static_value_num": s_vnum,
         "split": "test",
     }
+    if fup_day is not None:
+        sample["fup"] = float(fup_day)
     for lk in label_keys:
         sample[lk] = 0.0
     return sample, dyn_idx
@@ -455,6 +445,7 @@ def _register_domain_spec(d_key: str, d_spec: dict, use_gpu: bool) -> dict:
     )
     use_num_emb = bool(run_meta.get("use_numerical_embedding", True))
     use_static_cond = detect_static_conditioning(run_meta)
+    use_rel_time, rec_windows = detect_checkpoint_features(model_dir, run_meta)
 
     task_cols_map: dict[str, list[int]] = {}
     task_horizons_map: dict[str, list[int]] = {}
@@ -481,6 +472,8 @@ def _register_domain_spec(d_key: str, d_spec: dict, use_gpu: bool) -> dict:
         "all_label_keys": all_label_keys,
         "use_num_emb": use_num_emb,
         "use_static_cond": use_static_cond,
+        "use_relative_time": use_rel_time,
+        "recency_pool_windows": rec_windows,
         "tasks_meta": domain_tasks_meta,
         "horizons": raw_horizons,
         "default_horizon": default_h,
@@ -535,6 +528,8 @@ def _get_domain_model_and_collator(d_key: str) -> tuple:
             "time_mapping": CONFIG.TIME_MAPPING,
             "use_numerical_embedding": dom["use_num_emb"],
             "use_static_conditioning": dom.get("use_static_cond", False),
+            "use_relative_time": dom.get("use_relative_time", False),
+            "recency_pool_windows": dom.get("recency_pool_windows", []),
         },
         model_args=model_load_args,
         enforce_monotonicity=dom["enforce_monotonicity"],
@@ -784,7 +779,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v15_cosine_global_p2_98",
+        "version": "v16_teav_reltime_mw",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
@@ -1198,8 +1193,8 @@ def _compute_domain_trajectory_real(
         use_static_cond = bool(dom.get("use_static_cond", False))
 
         samples = []
-        for evs_f, proc in processed_rows:
-            sample, _ = _build_inference_sample(proc, evs_f, collator.label_keys, use_static_cond)
+        for f_step, (evs_f, proc) in zip(fup_steps, processed_rows):
+            sample, _ = _build_inference_sample(proc, evs_f, collator.label_keys, use_static_cond, fup_day=f_step)
             samples.append(sample)
 
         batch_collated = collator.torch_call(samples)
@@ -1303,7 +1298,7 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
             n_steps = int(cfg_ig_steps) if cfg_ig_steps else (32 if device_type == "cuda" else 16)
 
             use_static_cond = bool(dom.get("use_static_cond", False))
-            sample, dyn_idx = _build_inference_sample(processed, evs_aug, collator.label_keys, use_static_cond)
+            sample, dyn_idx = _build_inference_sample(processed, evs_aug, collator.label_keys, use_static_cond, fup_day=active_fup)
             n_dyn = len(dyn_idx)
 
             batch = collator.torch_call([sample])

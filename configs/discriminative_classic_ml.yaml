@@ -30,9 +30,6 @@ ignore_columns:
   - "label_*"
   - "Recency_*"
   - "*_slope"
-  - "*_min"
-  - "*_max"
-  - "*_last"
 
 # Hyper parameters for all model types
 train_data_augment: random  # random (continuous daily landmarks), all (30d grid), valid, none

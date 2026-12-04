@@ -27,6 +27,8 @@ ALLOWED_RUN_METADATA_KEYS: tuple[str, ...] = (
     "value_embedding",
     "use_numerical_embedding",
     "use_static_conditioning",
+    "use_relative_time",
+    "recency_pool_windows",
     "enforce_monotonicity",
     "architecture_type",
 )
@@ -39,6 +41,92 @@ def detect_static_conditioning(run_meta: dict[str, Any] | None) -> bool:
     if run_meta.get("use_static_conditioning") is not None:
         return bool(run_meta["use_static_conditioning"])
     return "stcond" in str(run_meta.get("value_embedding", "")).lower()
+
+
+def detect_checkpoint_features(
+    ckpt_dir: Path | None,
+    run_meta: dict[str, Any] | None,
+) -> tuple[bool, list[int]]:
+    """Detect `(use_relative_time, recency_pool_windows)` from `run_meta` or safetensors header."""
+    use_rel_time: bool | None = None
+    rec_windows: list[int] | None = None
+    if isinstance(run_meta, dict):
+        if run_meta.get("use_relative_time") is not None:
+            use_rel_time = bool(run_meta["use_relative_time"])
+        if run_meta.get("recency_pool_windows") is not None:
+            rec_windows = [int(w) for w in run_meta["recency_pool_windows"]]
+
+    if (use_rel_time is None or rec_windows is None) and ckpt_dir is not None:
+        safe_path = Path(ckpt_dir) / "model.safetensors"
+        if safe_path.exists():
+            try:
+                from safetensors import safe_open
+                with safe_open(str(safe_path), framework="pt", device="cpu") as f:
+                    keys = set(f.keys())
+                    if use_rel_time is None:
+                        if "patient_embedder.time_projector.0.weight" in keys:
+                            tp_shape = f.get_slice("patient_embedder.time_projector.0.weight").get_shape()
+                            use_rel_time = int(tp_shape[1]) >= int(tp_shape[0]) * 4
+                        else:
+                            use_rel_time = False
+                    if rec_windows is None:
+                        if "recency_cls_fusion.0.weight" in keys:
+                            rec_dim = int(f.get_slice("recency_cls_fusion.0.weight").get_shape()[0])
+                            hid_dim = int(f.get_slice("recency_cls_fusion.1.bias").get_shape()[0]) if "recency_cls_fusion.1.bias" in keys else 384
+                            n_win = max(1, rec_dim // max(1, hid_dim))
+                            rec_windows = [90, 30] if n_win == 2 else ([90] if n_win == 1 else [365, 90, 30][:n_win])
+                        else:
+                            rec_windows = []
+            except Exception:
+                pass
+
+    return bool(use_rel_time), list(rec_windows or [])
+
+
+def pool_model_embeddings(model, outputs, attn_mask):
+    """Exact pre-head pooled representation matching `PatientEmbeddingModelFactory._patch_model`."""
+    import torch
+
+    last_hidden = outputs.hidden_states[-1]
+    pooling_mode = getattr(getattr(model, "config", None), "classifier_pooling", "mean")
+    if pooling_mode == "last":
+        seq_lens = attn_mask.sum(dim=1).clamp(min=1) - 1
+        batch_idx = torch.arange(last_hidden.size(0), device=last_hidden.device)
+        pooled = last_hidden[batch_idx, seq_lens]
+    else:
+        mask = attn_mask.unsqueeze(-1).to(dtype=last_hidden.dtype)
+        pooled = (last_hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
+
+    pe = getattr(model, "patient_embedder", None)
+    rel_days = getattr(pe, "_last_rel_days", None)
+    if rel_days is not None and hasattr(model, "recency_cls_fusion"):
+        base_valid = (
+            attn_mask.to(device=last_hidden.device).bool()
+            if attn_mask is not None
+            else torch.ones(last_hidden.shape[:2], device=last_hidden.device, dtype=torch.bool)
+        )
+        rel_d = rel_days.to(device=last_hidden.device)
+        win_chunks = []
+        for w_days in getattr(model, "recency_pool_windows", []):
+            w_mask = base_valid & (rel_d <= float(w_days))
+            w_count = w_mask.sum(dim=1, keepdim=True)
+            w_sum = (last_hidden * w_mask.unsqueeze(-1).to(dtype=last_hidden.dtype)).sum(dim=1)
+            w_mean = torch.where(
+                w_count > 0,
+                w_sum / w_count.clamp(min=1).to(dtype=last_hidden.dtype),
+                pooled,
+            )
+            win_chunks.append(w_mean)
+        if win_chunks:
+            rec_cat = torch.cat(win_chunks, dim=-1)
+            rec_dtype = model.recency_cls_fusion[0].weight.dtype
+            pooled = pooled + model.recency_cls_fusion(rec_cat.to(dtype=rec_dtype)).to(dtype=pooled.dtype)
+
+    static_ctx = getattr(pe, "_last_static_context", None)
+    if static_ctx is not None and hasattr(model, "static_cls_fusion"):
+        fusion_dtype = model.static_cls_fusion[0].weight.dtype
+        pooled = pooled + model.static_cls_fusion(static_ctx.to(dtype=fusion_dtype)).to(dtype=pooled.dtype)
+    return pooled.float()
 
 
 def sanitize_run_metadata(run_meta: dict[str, Any] | None) -> dict[str, Any]:

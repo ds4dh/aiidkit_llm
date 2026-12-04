@@ -7,7 +7,7 @@
 # inverse-sqrt patient-length weighting, and bottlenecked LandmarkSummaryEncoder.
 # =============================================================================
 
-run_id: v2_reltime_c8x384
+run_id: teav_c8x384
 data_dir: /home/shares/ds4dh/aiidkit_project/data_new/processed/v4.0/teav
 data_split_type: random_split
 result_dir: results/transformer
@@ -259,3 +259,4 @@ model:
     use_numerical_embedding: true
     use_static_conditioning: true
     use_relative_time: true
+    recency_pool_windows: [90, 30]

@@ -34,7 +34,7 @@ from src.tasks import (
 # MULTI-TASK DOMAIN SUITE (t-EAV-Transformer v4.0, Temporal Split)
 # =============================================================================
 
-_DEFAULT_FINETUNING_ROOT = _ROOT / "results/transformer/temporal_split/optuna_pt_ft_c8x384_raw_stcond/finetuning"
+_DEFAULT_FINETUNING_ROOT = _ROOT / "results/transformer/temporal_split/teav_c8x384_raw_stcond/finetuning"
 FINETUNING_ROOT: Path = (
     Path(os.environ["AIIDKIT_FINETUNING_ROOT"])
     if os.environ.get("AIIDKIT_FINETUNING_ROOT")

@@ -58,11 +58,11 @@ parser.add_argument("--agg-method", type=str, default="mean", choices=["mean", "
 parser.add_argument("--num-samples", type=int, default=1000, help="Number of samples to analyze")
 parser.add_argument("--num-steps", type=int, default=200, help="Number of Integrated Gradients steps")
 parser.add_argument("--data-dir", type=Path, default=Path(os.environ.get("TEAV_DATA_DIR", "/home/shares/ds4dh/aiidkit_project/data_new/processed/v4.0/teav")), help="Path to tEAV dataset directory")
-parser.add_argument("--proposed-model", type=str, default="tf_raw_mt",
-                    help="Model analyzed by this script (tf_raw_mt, tf_raw_st, tf_bin_mt, tf_bin_st).")
-parser.add_argument("--run-id", type=str, default="",
-                    help="Pre-training run id subfolder (e.g. e00-a15-v60). Default: the only folder present.")
-parser.add_argument("--config", "-c", type=str, default="configs/discriminative_training.yaml",
+parser.add_argument("--proposed-model", type=str, default="teav_tf",
+                    help="Model analyzed by this script (default: teav_tf).")
+parser.add_argument("--run-id", type=str, default="teav_c8x384",
+                    help="Pre-training run id subfolder (default: teav_c8x384).")
+parser.add_argument("--config", "-c", type=str, default="configs/discriminative_training_compact.yaml",
                     help="Training config providing model/collator settings for checkpoint loading.")
 parser.add_argument("--task", "-t", type=str, default=None,
                     help="Single outcome task to analyze (e.g. infection_bacteria or infection_grp_cmv). Default: infection_bacteria.")
@@ -94,6 +94,7 @@ INTERPRETABLE_MODELS = {
     # model key -> (results subfolder, force multi-task head resolution, value embedding tag, mt_scope)
     "tf_raw": ("transformer", False, "raw", "any"),
     "tf_raw_st": ("transformer", False, "raw", "any"),
+    "teav_tf": ("transformer", True, "raw_stcond", "multitask_infections"),
     "tf_raw_mt": ("transformer", True, "raw", "domain"),
     "tf_raw_unified": ("transformer", True, "raw", "unified"),
     "tf_bin": ("transformer", False, "bin", "any"),
