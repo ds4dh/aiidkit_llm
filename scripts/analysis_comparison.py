@@ -346,7 +346,7 @@ ALL_ABBREVS = {MODEL_DISPLAY_MAP[m] for m in ALL_MODELS}
 
 MODEL_PLOT_ORDER = [*CONTENDER_MODELS, PROPOSED_MODEL]  # contenders first, proposed model last (highlighted in red).
 CONTENDER_PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22"]
-PROPOSED_COLOR = "#ef5350"
+PROPOSED_COLOR = "#e23e3c"
 COLORS = {
     **{m: CONTENDER_PALETTE[i % len(CONTENDER_PALETTE)] for i, m in enumerate(CONTENDER_MODELS)},
     PROPOSED_MODEL: PROPOSED_COLOR,
