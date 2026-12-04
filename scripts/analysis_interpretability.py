@@ -311,8 +311,12 @@ def _resolve_base_dir_for_ckpt(task_key: str) -> Path:
 def main():
     with open(CONFIG_PATH, 'r') as f:
         config = yaml.safe_load(f)
-    use_num_emb = (MODEL_VAL_TAG == "raw")
-    config.setdefault("model", {}).setdefault("embedding_layer_config", {})["use_numerical_embedding"] = use_num_emb
+    use_num_emb = MODEL_VAL_TAG.startswith("raw")
+    emb_cfg_root = config.setdefault("model", {}).setdefault("embedding_layer_config", {})
+    emb_cfg_root["use_numerical_embedding"] = use_num_emb
+    if MODEL_VAL_TAG.endswith("_stcond"):
+        emb_cfg_root["use_static_conditioning"] = True
+    use_static_cond = bool(emb_cfg_root.get("use_static_conditioning", False))
     config.setdefault("data_collator", {})["use_numerical_embedding"] = use_num_emb
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -407,7 +411,25 @@ def main():
         print("[Error] No valid interpretability configurations could be resolved.")
         sys.exit(1)
 
-    print(f"\n>>> Loading dataset once for {len(union_fups)} FUPs and {len(union_label_keys)} label keys...")
+    first_meta = resolved_runs[0].get("run_meta") or {}
+    if "use_numerical_embedding" in first_meta:
+        use_num_emb = bool(first_meta["use_numerical_embedding"])
+        emb_cfg_root["use_numerical_embedding"] = use_num_emb
+        config["data_collator"]["use_numerical_embedding"] = use_num_emb
+    if "use_static_conditioning" in first_meta:
+        use_static_cond = bool(first_meta["use_static_conditioning"])
+        emb_cfg_root["use_static_conditioning"] = use_static_cond
+    if "use_relative_time" in first_meta:
+        emb_cfg_root["use_relative_time"] = bool(first_meta["use_relative_time"])
+    if "recency_pool_windows" in first_meta:
+        emb_cfg_root["recency_pool_windows"] = list(first_meta["recency_pool_windows"])
+
+    print(
+        f"\n>>> Loading dataset once for {len(union_fups)} FUPs and {len(union_label_keys)} label keys "
+        f"(use_num_emb={use_num_emb}, separate_static={use_static_cond}, "
+        f"use_rel_time={emb_cfg_root.get('use_relative_time', False)}, "
+        f"recency_windows={emb_cfg_root.get('recency_pool_windows', [])})..."
+    )
     data_dir_split = DATA_DIR / DATA_SPLIT_TYPE
     sanity_dir = OUTPUT_DIR / "sanity_check" if GENERATE_SANITIZE_PLOTS else None
 
@@ -419,6 +441,7 @@ def main():
         label_keys=union_label_keys,
         time_mapping=config["data_collator"].get("time_mapping", None),
         eav_mappings=config["data_collator"].get("eav_mappings", None),
+        separate_static=use_static_cond,
         sanity_check_output_dir=sanity_dir,
     )
     full_test_ds = dataset["test"].add_column("split", ["test"] * len(dataset["test"]))
@@ -498,6 +521,7 @@ def main():
                 config_args=model_cfg_base.get("config_args", {}),
                 architecture_type=model_cfg_base.get("architecture_type"),
             ).to(device=DEVICE, dtype=target_dtype)
+            cached_model.eval()
             cached_ckpt_path = checkpoint_path
 
         collator = PatientDataCollatorForClassification(
@@ -528,9 +552,22 @@ class ForwardWrapperForCaptum(torch.nn.Module):
         super().__init__()
         self.model = model
         self.pad_id = pad_id
-        self.fixed_attention_mask = None
-    
-    def forward(self, entity_id, attribute_id, value_id, days_since_tpx, value_num=None):
+
+    def forward(
+        self,
+        entity_id,
+        attribute_id,
+        value_id,
+        days_since_tpx,
+        value_num=None,
+        attention_mask=None,
+        landmark_fup=None,
+        static_entity_id=None,
+        static_attribute_id=None,
+        static_value_id=None,
+        static_value_num=None,
+        static_attention_mask=None,
+    ):
         input_dict = {
             "entity_id": entity_id,
             "attribute_id": attribute_id,
@@ -539,11 +576,18 @@ class ForwardWrapperForCaptum(torch.nn.Module):
         }
         if value_num is not None:
             input_dict["value_num"] = value_num
-        attention_mask = (
-            self.fixed_attention_mask.repeat(max(1, entity_id.shape[0] // self.fixed_attention_mask.shape[0]), 1)[:entity_id.shape[0]]
-            if self.fixed_attention_mask is not None
-            else ((entity_id != self.pad_id) | (attribute_id != self.pad_id) | (value_id != self.pad_id)).long()
-        )
+        if landmark_fup is not None:
+            input_dict["landmark_fup"] = landmark_fup
+        if static_entity_id is not None:
+            input_dict["static_entity_id"] = static_entity_id
+            input_dict["static_attribute_id"] = static_attribute_id
+            input_dict["static_value_id"] = static_value_id
+            if static_value_num is not None:
+                input_dict["static_value_num"] = static_value_num
+            if static_attention_mask is not None:
+                input_dict["static_attention_mask"] = static_attention_mask
+        if attention_mask is None:
+            attention_mask = ((entity_id != self.pad_id) | (attribute_id != self.pad_id) | (value_id != self.pad_id)).long()
         outputs = self.model(input_dict=input_dict, attention_mask=attention_mask)
         return torch.sigmoid(outputs.logits)
 
@@ -652,7 +696,9 @@ def extract_attributions(
     subset = Subset(dataset, indices)
     loader = DataLoader(subset, batch_size=32, collate_fn=collator.torch_call)
     id2word = {v: k for k, v in vocab.items()} if isinstance(vocab, dict) else vocab
+    model.eval()
     wrapper = ForwardWrapperForCaptum(model).to(device)
+    wrapper.eval()
     
     if ATTRIBUTIONS_TO_VALUES_ONLY:
         target_layer = model.patient_embedder.value_embedding_hook
@@ -685,20 +731,30 @@ def extract_attributions(
             time_neutral=USE_TIME_NEUTRAL_BASELINE,
             values_only=ATTRIBUTIONS_TO_VALUES_ONLY,
         )
-        wrapper.fixed_attention_mask = ((ent != pad_token_id) | (attr != pad_token_id) | (val != pad_token_id)).long()
+        attn_mask = batch["attention_mask"].to(device)
+        landmark_fup = inp["landmark_fup"].to(device) if "landmark_fup" in inp else None
+        static_ent = inp["static_entity_id"].to(device) if "static_entity_id" in inp else None
+        static_attr = inp["static_attribute_id"].to(device) if "static_attribute_id" in inp else None
+        static_val = inp["static_value_id"].to(device) if "static_value_id" in inp else None
+        static_val_num = inp["static_value_num"].to(device) if "static_value_num" in inp else None
+        static_mask = inp["static_attention_mask"].to(device) if "static_attention_mask" in inp else None
+
         if val_num is not None:
             args = (ent, attr, val, days, val_num)
             baseline_val_num = torch.full_like(val_num, float("nan"))
             baseline_args = (baseline_ent, baseline_attr, baseline_val, baseline_days, baseline_val_num)
+            extra_args = (attn_mask, landmark_fup, static_ent, static_attr, static_val, static_val_num, static_mask)
         else:
             args = (ent, attr, val, days)
             baseline_args = (baseline_ent, baseline_attr, baseline_val, baseline_days)
+            extra_args = (None, attn_mask, landmark_fup, static_ent, static_attr, static_val, static_val_num, static_mask)
 
         try:
             with torch.inference_mode(False): 
                 attributions, delta = lig.attribute(
                     inputs=args,
-                    baselines=baseline_args,  
+                    baselines=baseline_args,
+                    additional_forward_args=extra_args,
                     target=target_idx,
                     n_steps=NUM_CAPTUM_STEPS,              
                     return_convergence_delta=True,

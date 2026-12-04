@@ -304,14 +304,16 @@ def find_best_checkpoint_multitask(
     for run_dir in sorted(p for p in ft_root.iterdir() if p.is_dir()):
         if scope == "pan" and run_dir.name != "multitask_all":
             continue
-        if scope == "unified" and run_dir.name != "multitask_unified":
+        elif scope == "unified" and run_dir.name != "multitask_unified":
             continue
-        if scope == "domain" and run_dir.name in (
+        elif scope == "domain" and run_dir.name in (
             "multitask_all", "multitask_unified", "multitask_pan_clinical",
             "multitask_infections", "multitask_longterm",
             "multitask_acute_13", "multitask_longterm_13",
             "multitask_infections_11", "multitask_outcomes_2",
         ):
+            continue
+        elif scope not in ("any", "pan", "unified", "domain") and run_dir.name != scope:
             continue
         hrz_dirs = sorted(p for p in run_dir.iterdir() if p.is_dir() and pattern.search(p.name))
         fut_all_hrz = [p for p in hrz_dirs if "_fut(" not in p.name or "_fut(all)_" in p.name or "_fut(random)_" in p.name]

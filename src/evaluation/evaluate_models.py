@@ -181,8 +181,8 @@ class UMAP_HDBSCAN_Clusterer:
         Reduce a set of embeddings with UMAP and cluster them with HDBSCAN
         """
         global _GPU_WARNING_PRINTED
-        UMAP_KEYS = {"n_components", "n_neighbors", "min_dist"}
-        HDBSCAN_KEYS = {"min_cluster_size", "min_samples"}
+        UMAP_KEYS = {"n_components", "n_neighbors", "min_dist", "metric"}
+        HDBSCAN_KEYS = {"min_cluster_size", "min_samples", "cluster_selection_method"}
         umap_args = {k: v for k, v in kwargs.items() if k in UMAP_KEYS}
         hdbscan_args = {k: v for k, v in kwargs.items() if k in HDBSCAN_KEYS}
 
@@ -1474,17 +1474,20 @@ class ModelInterpreter:
         self.model.to(device)
         self.device = device
 
-    def get_embeddings_and_predictions(self, dataloader, extract_logits=True, use_classifier_head=False):
+    def get_embeddings_and_predictions(
+        self,
+        dataloader,
+        extract_logits=True,
+        use_classifier_head=False,
+        include_fusion_branches=False,
+    ):
         """
-        Extract sequence representations from the common Transformer trunk (`outputs.hidden_states[-1]`)
-        so pre-trained and fine-tuned embeddings live in the exact same architectural layer across tasks.
-
-        Args:
-            extract_logits: Set to False for pre-trained models (MLM) where sequence lengths
-                            vary by batch, causing np.vstack to crash.
-            use_classifier_head: Keep False (default) to extract the shared Transformer trunk
-                                 representation prior to any task-specific projection head.
+        Extract sequence representations from the common Transformer trunk (`outputs.hidden_states[-1]`),
+        optionally applying the fine-tuned multi-window recency and static-context fusion branches
+        (`include_fusion_branches=True`) so embeddings match the exact pre-head representation used
+        by the classifier and webtool.
         """
+        self.model.eval()
         embeddings_list, logits_list, labels_list = [], [], []
         device_type = "cuda" if ("cuda" in str(self.device) and torch.cuda.is_available()) else "cpu"
         try:
@@ -1512,10 +1515,40 @@ class ModelInterpreter:
                         batch_idx = torch.arange(last_hidden.size(0), device=last_hidden.device)
                         pooled = last_hidden[batch_idx, seq_lens]
                     else:
-                        mask = attn_mask.unsqueeze(-1)
+                        mask = attn_mask.unsqueeze(-1).to(dtype=last_hidden.dtype)
                         sum_embeddings = (last_hidden * mask).sum(dim=1)
                         sum_mask = mask.sum(dim=1).clamp(min=1e-9)
                         pooled = sum_embeddings / sum_mask
+
+                    if include_fusion_branches:
+                        pe = getattr(self.model, "patient_embedder", None)
+                        rel_days = getattr(pe, "_last_rel_days", None)
+                        if rel_days is not None and hasattr(self.model, "recency_cls_fusion"):
+                            base_valid = attn_mask.to(device=last_hidden.device).bool()
+                            rel_d = rel_days.to(device=last_hidden.device)
+                            win_chunks = []
+                            for w_days in getattr(self.model, "recency_pool_windows", []):
+                                w_mask = base_valid & (rel_d <= float(w_days))
+                                w_count = w_mask.sum(dim=1, keepdim=True)
+                                w_sum = (last_hidden * w_mask.unsqueeze(-1).to(dtype=last_hidden.dtype)).sum(dim=1)
+                                w_mean = torch.where(
+                                    w_count > 0,
+                                    w_sum / w_count.clamp(min=1).to(dtype=last_hidden.dtype),
+                                    pooled,
+                                )
+                                win_chunks.append(w_mean)
+                            if win_chunks:
+                                rec_cat = torch.cat(win_chunks, dim=-1)
+                                rec_dtype = self.model.recency_cls_fusion[0].weight.dtype
+                                pooled = pooled + self.model.recency_cls_fusion(
+                                    rec_cat.to(dtype=rec_dtype)
+                                ).to(dtype=pooled.dtype)
+                        static_ctx = getattr(pe, "_last_static_context", None)
+                        if static_ctx is not None and hasattr(self.model, "static_cls_fusion"):
+                            fusion_dtype = self.model.static_cls_fusion[0].weight.dtype
+                            pooled = pooled + self.model.static_cls_fusion(
+                                static_ctx.to(dtype=fusion_dtype)
+                            ).to(dtype=pooled.dtype)
 
                     if use_classifier_head and hasattr(self.model, "classifier") and hasattr(self.model, "head"):
                         head_dtype = next(self.model.head.parameters()).dtype

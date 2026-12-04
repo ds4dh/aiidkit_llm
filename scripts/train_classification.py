@@ -572,6 +572,7 @@ class PrefixAwareTrainer(GradientClippingGuard, Trainer):
     _HEAD_PARAM_PREFIXES = (
         "head.",
         "classifier.",
+        "recency_cls_fusion.",
         "static_cls_fusion.",
         "landmark_cls_fusion.",
         "patient_embedder.landmark_encoder.",

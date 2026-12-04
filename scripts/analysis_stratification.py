@@ -91,7 +91,7 @@ STRATIFIABLE_MODELS = {
     "tfg_raw_mt": ("generative_transformer", True, "raw", "domain"),
     "tfg_raw_unified": ("generative_transformer", True, "raw", "unified"),
     "tfg_bin": ("generative_transformer", False, "bin", "any"),
-    "tfg_bin_st": ("generative_transformer", False, "raw", "any"),
+    "tfg_bin_st": ("generative_transformer", False, "bin", "any"),
     "tfg_bin_mt": ("generative_transformer", True, "bin", "domain"),
     "tfg_bin_unified": ("generative_transformer", True, "bin", "unified"),
 }
@@ -571,23 +571,24 @@ def plot_test_calibration_curve(y_test_true, raw_probs, cal_probs, task_key, out
 
 
 def _extract_patient_feature_sets(base_test_ds, vocab) -> dict[str, set[str]]:
-    """Extracts unique formatted clinical EAV feature strings per patient once."""
+    """Extracts unique formatted clinical EAV feature strings per patient once (timed + static)."""
     id2token = {v: k for k, v in vocab.items()}
     patient_features: dict[str, set[str]] = {}
     for sample in base_test_ds:
         pid = sample["patientid"]
-        ent_ids = sample.get("entity_id", [])
-        attr_ids = sample.get("attribute_id", [])
-        val_ids = sample.get("value_id", [])
         f_set: set[str] = set()
-        for e_id, a_id, v_id in zip(ent_ids, attr_ids, val_ids):
-            if a_id == 0:
-                continue
-            ent_name = id2token.get(e_id, f"Ent_{e_id}")
-            attr_name = id2token.get(a_id, f"Attr_{a_id}")
-            val_name = id2token.get(v_id, f"Val_{v_id}")
-            full_feature_name = format_eav_feature_name(ent_name, attr_name, entity_id=int(e_id))
-            f_set.add(f"{full_feature_name} : {val_name}")
+        for prefix in ("", "static_"):
+            ent_ids = sample.get(f"{prefix}entity_id", [])
+            attr_ids = sample.get(f"{prefix}attribute_id", [])
+            val_ids = sample.get(f"{prefix}value_id", [])
+            for e_id, a_id, v_id in zip(ent_ids, attr_ids, val_ids):
+                if a_id == 0:
+                    continue
+                ent_name = id2token.get(e_id, f"Ent_{e_id}")
+                attr_name = id2token.get(a_id, f"Attr_{a_id}")
+                val_name = id2token.get(v_id, f"Val_{v_id}")
+                full_feature_name = format_eav_feature_name(ent_name, attr_name, entity_id=int(e_id))
+                f_set.add(f"{full_feature_name} : {val_name}")
         patient_features[pid] = f_set
     return patient_features
 
@@ -974,8 +975,12 @@ def main():
     
     with open(CONFIG_PATH, 'r') as f:
         config = yaml.safe_load(f)
-    use_num_emb = (MODEL_VAL_TAG == "raw")
-    config.setdefault("model", {}).setdefault("embedding_layer_config", {})["use_numerical_embedding"] = use_num_emb
+    use_num_emb = MODEL_VAL_TAG.startswith("raw")
+    emb_cfg = config.setdefault("model", {}).setdefault("embedding_layer_config", {})
+    emb_cfg["use_numerical_embedding"] = use_num_emb
+    if MODEL_VAL_TAG.endswith("_stcond"):
+        emb_cfg["use_static_conditioning"] = True
+    use_static_cond = bool(emb_cfg.get("use_static_conditioning", False))
     config.setdefault("data_collator", {})["use_numerical_embedding"] = use_num_emb
 
     data_dir_split = DATA_DIR / DATA_SPLIT_TYPE
@@ -1071,7 +1076,26 @@ def main():
         print("[Error] No valid tasks could be resolved for stratification.")
         sys.exit(1)
 
-    print(f"\nLoading patient sequences at FUP {BASE_FUP_FOR_PREDICTION} once across {len(resolved_tasks)} task(s)...")
+    # Sync architectural flags from run_metadata.json of the first resolved task when present
+    first_meta = resolved_tasks[0].get("run_meta") or {}
+    if "use_numerical_embedding" in first_meta:
+        use_num_emb = bool(first_meta["use_numerical_embedding"])
+        emb_cfg["use_numerical_embedding"] = use_num_emb
+        config["data_collator"]["use_numerical_embedding"] = use_num_emb
+    if "use_static_conditioning" in first_meta:
+        use_static_cond = bool(first_meta["use_static_conditioning"])
+        emb_cfg["use_static_conditioning"] = use_static_cond
+    if "use_relative_time" in first_meta:
+        emb_cfg["use_relative_time"] = bool(first_meta["use_relative_time"])
+    if "recency_pool_windows" in first_meta:
+        emb_cfg["recency_pool_windows"] = list(first_meta["recency_pool_windows"])
+
+    print(
+        f"\nLoading patient sequences at FUP {BASE_FUP_FOR_PREDICTION} once across {len(resolved_tasks)} task(s) "
+        f"(use_num_emb={use_num_emb}, separate_static={use_static_cond}, "
+        f"use_rel_time={emb_cfg.get('use_relative_time', False)}, "
+        f"recency_windows={emb_cfg.get('recency_pool_windows', [])})..."
+    )
     dataset, _, vocab = load_hf_data_and_metadata(
         data_dir=data_dir_split,
         fup_train=[BASE_FUP_FOR_PREDICTION],
@@ -1080,6 +1104,7 @@ def main():
         label_keys=union_label_keys,
         time_mapping=config["data_collator"].get("time_mapping", None),
         eav_mappings=config["data_collator"].get("eav_mappings", None),
+        separate_static=use_static_cond,
     )
     base_val_ds = dataset["validation"].add_column("split", ["validation"] * len(dataset["validation"]))
     base_test_ds = dataset["test"].add_column("split", ["test"] * len(dataset["test"]))
@@ -1172,7 +1197,13 @@ def main():
 
             clusterer_pt = UMAP_HDBSCAN_Clusterer(n_optuna_trials=0)
             reduced_pt, labels_pt_raw = clusterer_pt.predict(
-                embeddings_pt, n_components=2, min_cluster_size=15, min_samples=5
+                embeddings_pt,
+                n_components=2,
+                metric="cosine",
+                min_dist=0.25,
+                min_cluster_size=15,
+                min_samples=5,
+                cluster_selection_method="leaf",
             )
             cached_pt_ckpt = checkpoint_path_pt
             cached_pt_cluster = (reduced_pt, labels_pt_raw)
@@ -1195,18 +1226,24 @@ def main():
             interpreter_ft = ModelInterpreter(model_ft, device=DEVICE)
 
             print("Extracting fine-tuned embeddings and predictions...")
-            res_ft = interpreter_ft.get_embeddings_and_predictions(loader_test)
-            res_val = interpreter_ft.get_embeddings_and_predictions(loader_val) if loader_val is not None else None
+            res_ft = interpreter_ft.get_embeddings_and_predictions(loader_test, include_fusion_branches=True)
+            res_val = interpreter_ft.get_embeddings_and_predictions(loader_val, include_fusion_branches=True) if loader_val is not None else None
 
             del model_ft, interpreter_ft
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-            print("\nRunning UMAP reductions on fine-tuned embeddings...")
+            print("\nRunning UMAP reductions on fine-tuned embeddings (cosine, leaf)...")
             clusterer_ft = UMAP_HDBSCAN_Clusterer(n_optuna_trials=0)
             reduced_ft, labels_ft_raw = clusterer_ft.predict(
-                res_ft["embeddings"], n_components=2, min_cluster_size=15, min_samples=5
+                res_ft["embeddings"],
+                n_components=2,
+                metric="cosine",
+                min_dist=0.25,
+                min_cluster_size=15,
+                min_samples=5,
+                cluster_selection_method="leaf",
             )
 
             cached_ft_ckpt = checkpoint_path_ft
@@ -1221,19 +1258,18 @@ def main():
 
         if res_val is not None:
             y_val_true = res_val["labels"][:, target_idx]
-            probs_ft, fitted_temp = _temperature_scale_logits(
-                val_logits=res_val["logits"][:, target_idx],
-                y_val=y_val_true,
-                test_logits=res_ft["logits"][:, target_idx],
+            raw_probs_val = 1 / (1 + np.exp(-res_val["logits"][:, target_idx]))
+            val_m = y_val_true >= 0
+            _, probs_ft = calibrate_array_pair(
+                raw_probs_val[val_m], y_val_true[val_m], raw_probs_test
             )
-            print(f"Post-hoc 1-parameter temperature scaling applied (T={fitted_temp:.3f}).")
+            print("Post-hoc Platt calibration applied (matching evaluation pipeline).")
             plot_test_calibration_curve(
                 y_test_true=y_test_true,
                 raw_probs=raw_probs_test,
                 cal_probs=probs_ft,
                 task_key=task_key,
                 output_dir=OUTPUT_DIR,
-                temperature=fitted_temp,
             )
         else:
             probs_ft = raw_probs_test

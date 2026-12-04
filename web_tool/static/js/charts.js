@@ -1145,7 +1145,9 @@ window.AIIDKIT_CHARTS = (() => {
         .attr('stroke', d => d.true_label === 1 ? strokeColor : 'none');
 
       if (_umapPatientG) {
-        _umapPatientG.selectAll('path')
+        _umapPatientG.selectAll('g.umap-active-star path')
+          .attr('stroke', strokeColor);
+        _umapPatientG.selectAll('g.umap-traj-milestone circle:nth-of-type(2)')
           .attr('stroke', strokeColor);
       }
 
@@ -1443,8 +1445,9 @@ window.AIIDKIT_CHARTS = (() => {
       });
     }
 
-    // Fixed logarithmic X-Scale across the patient's FULL timeline (fits 100% of container without horizontal scroll!)
-    const maxDay = Math.max(sortedDays[sortedDays.length - 1] ?? 0, 30);
+    // Fixed logarithmic X-Scale across the patient's FULL timeline (including any final stage anchor)
+    const maxAnchorDay = rawAnchors.length ? rawAnchors[rawAnchors.length - 1].fup : 0;
+    const maxDay = Math.max(sortedDays[sortedDays.length - 1] ?? 0, maxAnchorDay, 30);
     const containerW = Math.max(container.clientWidth || 550, 360);
     const containerH = 340;
     const calculatedW = containerW;
@@ -2009,6 +2012,17 @@ window.AIIDKIT_CHARTS = (() => {
     document.addEventListener('click', window._timelineClosePopoverHandler);
   }
 
+  function resetPatientState() {
+    _lastPatientCoords = null;
+    _lastPatientData = null;
+    _lastTrajectory = [];
+    _lastSelectedFup = null;
+    d3.selectAll('.timeline-graph-tooltip').remove();
+    if (_umapPatientG) {
+      _umapPatientG.selectAll('*').remove();
+    }
+  }
+
   // ================================================================
   // PUBLIC
   // ================================================================
@@ -2016,6 +2030,6 @@ window.AIIDKIT_CHARTS = (() => {
     initUMAP, updateUMAPCohort, updateUMAPWithPatient, toggleUMAPColorMode,
     initHistogram, updateHistogramWithPatient, updateHistogramData,
     initClusterProfiles, updateClusterProfiles: initClusterProfiles, highlightCluster, resizeCharts, updateThemeColors,
-    drawRiskTimelineGraph,
+    drawRiskTimelineGraph, resetPatientState,
   };
 })();

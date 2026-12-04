@@ -612,6 +612,7 @@ window.AIIDKIT = (() => {
     state.renderedUmapDomain = null;
     state.fupSteps = [];
     state.chartsInitialized = false;
+    window.AIIDKIT_CHARTS?.resetPatientState?.();
 
     document.getElementById('results-area')?.classList.add('hidden');
     document.getElementById('empty-state')?.classList.remove('hidden');
@@ -852,14 +853,17 @@ window.AIIDKIT = (() => {
     const targetFup = parseInt(newFup, 10);
     if (isNaN(targetFup) || !state.fupSteps.includes(targetFup)) return;
     state.selectedFup = targetFup;
+    const reqFup = targetFup;
+    const reqTask = state.selectedTask;
     _updateFupLabelsAndBadges();
 
-    const dom = _getTaskDomain(state.selectedTask);
+    const dom = _getTaskDomain(reqTask);
     try {
-      await fetchCohort(targetFup, dom);
+      await fetchCohort(reqFup, dom);
     } catch (err) {
-      console.warn('[AIIDKIT] Could not fetch cohort for FUP', targetFup, err);
+      console.warn('[AIIDKIT] Could not fetch cohort for FUP', reqFup, err);
     }
+    if (state.selectedFup !== reqFup || state.selectedTask !== reqTask) return;
 
     applyActiveTaskAndHorizon(true);
     _ensureDomainAndTaskPredictionIfNeeded();
@@ -921,6 +925,8 @@ window.AIIDKIT = (() => {
     const prevDom = _getTaskDomain(state.selectedTask);
     const nextDom = _getTaskDomain(newTask);
     state.selectedTask = newTask;
+    const reqTask = newTask;
+    const reqFup = state.selectedFup;
 
     const sel1 = document.getElementById('task-select');
     if (sel1 && sel1.value !== newTask) sel1.value = newTask;
@@ -931,10 +937,11 @@ window.AIIDKIT = (() => {
     }
 
     try {
-      await fetchCohort(state.selectedFup, nextDom);
+      await fetchCohort(reqFup, nextDom);
     } catch (err) {
       console.warn('[AIIDKIT] Cohort load failed when switching task:', err);
     }
+    if (state.selectedTask !== reqTask || state.selectedFup !== reqFup) return;
 
     _updateFupBackgroundStatus();
     applyActiveTaskAndHorizon(prevDom === nextDom);
@@ -968,7 +975,10 @@ window.AIIDKIT = (() => {
       await fetchCohort(autoFup, activeDom);
 
       const result = await submitPrediction(events, state.selectedHorizon, autoFup, state.selectedTask, autoFup, false);
-      if (state.bgFetchToken !== currentToken) return;
+      if (state.bgFetchToken !== currentToken) {
+        loadToast?.remove();
+        return;
+      }
 
       state.predictionsByDomain[activeDom][autoFup] = result;
       state.trajectoriesByDomain[activeDom] = Array.isArray(result.trajectory) ? result.trajectory : [];

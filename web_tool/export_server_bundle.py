@@ -237,6 +237,7 @@ def _pretokenize_fup_splits_once(
                         derived_day=int(fup),
                         separate_static=separate_static,
                     )
+                    seq["fup"] = int(fup)
                     seq["split"] = split_name
                     samples.append(seq)
 
@@ -321,6 +322,7 @@ def _pretokenize_fup_splits_once(
                     "value_id":       np.array(proc["value_id"][i]),
                     "value_num":      np.array(proc["value_num"][i], dtype=np.float32),
                     "days_since_tpx": np.array(proc["days_since_tpx"][i]),
+                    "fup":            int(fup),
                     "split":          split_name,
                 })
             labels_by_col: dict[str, np.ndarray] = {}

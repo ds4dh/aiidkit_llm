@@ -135,13 +135,18 @@ def _apply_platt_vector(logits_vec: np.ndarray, cols: list[int], platt_map: dict
     for i, col_idx in enumerate(cols):
         coef, intercept = platt_map.get(int(col_idx), (1.0, 0.0))
         out[i] = expit(coef * float(logits_vec[i]) + intercept)
+    if len(out) > 1:
+        out = np.maximum.accumulate(out)
     return out
 
 
 def _apply_platt_matrix(logits_mat: np.ndarray, cols: list[int], platt_map: dict[int, tuple[float, float]]) -> np.ndarray:
     coefs = np.array([platt_map.get(int(c), (1.0, 0.0))[0] for c in cols], dtype=np.float64)
     intercepts = np.array([platt_map.get(int(c), (1.0, 0.0))[1] for c in cols], dtype=np.float64)
-    return expit(logits_mat * coefs[None, :] + intercepts[None, :])
+    out = expit(logits_mat * coefs[None, :] + intercepts[None, :])
+    if out.ndim == 2 and out.shape[1] > 1:
+        out = np.maximum.accumulate(out, axis=1)
+    return out
 
 
 def _pool_model_embeddings(model, outputs, attn_mask):
@@ -282,6 +287,7 @@ def _build_inference_sample(
             "value_id": val_ids,
             "value_num": val_nums,
             "days_since_tpx": times,
+            "fup": float(fup_day) if fup_day is not None else float(np.max(times) if len(times) else 0.0),
             "split": "test",
         }
         for lk in label_keys:
@@ -409,11 +415,7 @@ def _events_signature(events: list[dict]) -> str:
 def _truncate_events_for_fup(events: list[dict], fup: int | None) -> list[dict]:
     if fup is None or not events:
         return list(events)
-    filtered = [e for e in events if float(e.get("days_since_tpx", 0.0)) <= float(fup)]
-    if not filtered:
-        min_day = min(float(e.get("days_since_tpx", 0.0)) for e in events)
-        filtered = [e for e in events if float(e.get("days_since_tpx", 0.0)) <= min_day]
-    return filtered
+    return [e for e in events if float(e.get("days_since_tpx", 0.0)) <= float(fup)]
 
 
 # ---------------------------------------------------------------------------
@@ -779,7 +781,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v17_blue_purple_palette",
+        "version": "v18_audit_parity",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
@@ -1324,7 +1326,10 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
                 interp_val_emb = (base_val_emb + alphas * (inp_val_emb - base_val_emb)).to(dtype=model_dtype).detach()
 
             interp_val_emb.requires_grad_(True)
-            rep_input_dict = {k: v.repeat(n_steps, 1) for k, v in input_dict.items()}
+            rep_input_dict = {
+                k: (v.repeat(n_steps) if v.ndim == 1 else v.repeat(n_steps, *([1] * (v.ndim - 1))))
+                for k, v in input_dict.items()
+            }
             rep_attn_mask = attn_mask.repeat(n_steps, 1)
 
             hook_handle = model.patient_embedder.value_embedding_hook.register_forward_hook(
@@ -1352,11 +1357,12 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
                             if n_dyn + 2 <= len(token_attr):
                                 dyn_aligned[:] = token_attr[1 : 1 + n_dyn]
                             elif len(token_attr) == max_pos and n_dyn + 2 > max_pos:
-                                avail_event_slots = max_pos - 3
-                                head_len = avail_event_slots // 2
-                                tail_len = avail_event_slots - head_len
-                                dyn_aligned[:head_len] = token_attr[1 : 1 + head_len]
-                                dyn_aligned[n_dyn - tail_len :] = token_attr[2 + head_len : 2 + head_len + tail_len]
+                                # Exact parity with PatientDataCollatorForClassification._truncate_sequences
+                                eff_max = max_pos - 2
+                                head_keep = min(128, max(1, eff_max // 2))
+                                tail_keep = eff_max - head_keep
+                                dyn_aligned[:head_keep] = token_attr[1 : 1 + head_keep]
+                                dyn_aligned[n_dyn - tail_keep :] = token_attr[1 + head_keep : 1 + head_keep + tail_keep]
                             else:
                                 copy_n = min(n_dyn, max(0, len(token_attr) - 2))
                                 dyn_aligned[:copy_n] = token_attr[1 : 1 + copy_n]
@@ -1366,10 +1372,44 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
                         event_scores_by_col[col_idx] = aligned
             finally:
                 hook_handle.remove()
+
+            # Compute exact single-batch leave-one-out attributions for static baseline tokens
+            if use_static_cond and "static_attention_mask" in input_dict:
+                dyn_set = set(dyn_idx)
+                st_idx = [i for i in range(n_events) if i not in dyn_set]
+                n_st = min(len(st_idx), int(input_dict["static_attention_mask"].shape[1]))
+                if n_st > 0:
+                    with torch.no_grad():
+                        with _autocast_ctx(device_type, model_dtype):
+                            full_probs = torch.sigmoid(
+                                model(input_dict=input_dict, attention_mask=attn_mask).logits.float()
+                            )[0].cpu().numpy()
+                        loo_input = {
+                            k: (v.repeat(n_st) if v.ndim == 1 else v.repeat(n_st, *([1] * (v.ndim - 1)))).clone()
+                            for k, v in input_dict.items()
+                        }
+                        loo_attn = attn_mask.repeat(n_st, 1)
+                        st_diag = torch.arange(n_st, device=device)
+                        loo_input["static_attention_mask"][st_diag, st_diag] = 0
+                        with _autocast_ctx(device_type, model_dtype):
+                            loo_probs = torch.sigmoid(
+                                model(input_dict=loo_input, attention_mask=loo_attn).logits.float()
+                            ).cpu().numpy()
+                    for col_idx in cols:
+                        aligned = event_scores_by_col.get(col_idx)
+                        if aligned is None:
+                            continue
+                        st_deltas = full_probs[col_idx] - loo_probs[:, col_idx]
+                        for si in range(n_st):
+                            orig_i = st_idx[si]
+                            if orig_i < n_events:
+                                aligned[orig_i] = float(st_deltas[si])
+
+        if event_scores_by_col:
+            _lru_put(_IG_TASK_CACHE, ig_key, event_scores_by_col, maxsize=384)
     except Exception as exc:
         print(f"[AIIDKIT] Integrated Gradients failed for '{d_key}/{task_key}': {exc}")
 
-    _lru_put(_IG_TASK_CACHE, ig_key, event_scores_by_col, maxsize=384)
     return event_scores_by_col
 
 
