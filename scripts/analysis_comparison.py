@@ -1588,23 +1588,19 @@ def render_curves(cache, outdir, hs):
                     prevalences.append(p_w)
 
         max_prev = max(prevalences) if prevalences else 0.01
-        target_top = max(max_prev * 1.15, 0.005)
-        if target_top <= 0.012:
-            step = 0.003
-        elif target_top <= 0.03:
-            step = 0.01
-        elif target_top <= 0.08:
-            step = 0.02
-        elif target_top <= 0.20:
-            step = 0.05
-        else:
-            step = 0.10
-        upper_ylim = float(np.ceil(target_top / step) * step)
-        dca_yticks = np.round(np.arange(0.0, upper_ylim + step * 0.1, step), 4)
+        upper_ylim = max(max_prev * 1.10, 0.005)
         lower_ylim = -0.15 * upper_ylim
-        dca_min_t = max(0.001, round(0.1 * max_prev, 4))
-        dca_max_t = min(0.50, max(0.10, round(4.0 * max_prev, 2)))
-        dca_thresh = np.linspace(dca_min_t, dca_max_t, 60)
+        # Choose a clean tick step (~4-5 ticks from 0 up to upper_ylim) without inflating upper_ylim
+        raw_step = upper_ylim / 4.0
+        mag = 10.0 ** np.floor(np.log10(max(raw_step, 1e-6)))
+        norm = raw_step / mag
+        nice = 1.0 if norm <= 1.25 else (2.0 if norm <= 2.5 else (2.5 if norm <= 3.5 else (5.0 if norm <= 7.5 else 10.0)))
+        step = nice * mag
+        dca_yticks = np.round(np.arange(0.0, upper_ylim + step * 1e-6, step), 5)
+        dca_min_t = max(0.001, round(0.05 * max_prev, 4))
+        # Zoom x-axis to 2.5x row max prevalence (so 'Treat all' crosses 0 around ~40% width), capped at 0.45
+        dca_max_t = min(0.45, max(0.05, round(2.5 * max_prev, 2)))
+        dca_thresh = np.linspace(dca_min_t, dca_max_t, 80)
         dca_fmt = "%.3f" if step < 0.01 else "%.2f"
 
         for s_idx, split in enumerate(active_splits):
