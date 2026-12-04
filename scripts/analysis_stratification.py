@@ -498,18 +498,62 @@ def plot_scatter_unsupervised(ax, reduced, hue_labels, style_labels, cluster_col
     ax.set_ylabel("UMAP 2")
 
 
-def plot_test_calibration_curve(y_test_true, raw_probs, cal_probs, task_key, output_dir, n_bins=10):
+def _temperature_scale_logits(val_logits: np.ndarray, y_val: np.ndarray, test_logits: np.ndarray) -> tuple[np.ndarray, float]:
+    """1-parameter temperature scaling (`sigmoid(logit / T)`) fitted on validation NLL."""
+    from scipy.optimize import minimize_scalar
+    from scipy.special import expit
+
+    val_m = y_val >= 0
+    vl = np.asarray(val_logits[val_m], dtype=np.float64)
+    yv = np.asarray(y_val[val_m], dtype=np.float64)
+    tl = np.asarray(test_logits, dtype=np.float64)
+    if len(yv) < 10 or len(np.unique(yv)) < 2:
+        return expit(tl), 1.0
+
+    def _nll(temp: float) -> float:
+        p = np.clip(expit(vl / temp), 1e-7, 1.0 - 1e-7)
+        return -float(np.mean(yv * np.log(p) + (1.0 - yv) * np.log(1.0 - p)))
+
+    res = minimize_scalar(_nll, bounds=(0.25, 4.0), method="bounded")
+    best_t = float(res.x) if res.success and np.isfinite(res.x) else 1.0
+    return expit(tl / best_t), best_t
+
+
+def _compute_quantile_ece(y_true: np.ndarray, probs: np.ndarray, n_bins: int = 8) -> float:
+    if len(y_true) == 0:
+        return 0.0
+    order = np.argsort(probs)
+    splits = np.array_split(order, min(n_bins, len(order)))
+    total = float(len(y_true))
+    ece = 0.0
+    for idx in splits:
+        if len(idx) == 0:
+            continue
+        ece += (len(idx) / total) * abs(float(np.mean(y_true[idx])) - float(np.mean(probs[idx])))
+    return ece
+
+
+def plot_test_calibration_curve(y_test_true, raw_probs, cal_probs, task_key, output_dir, n_bins=8, temperature: float | None = None):
     valid_m = y_test_true >= 0
     y_test_true, raw_probs, cal_probs = y_test_true[valid_m], raw_probs[valid_m], cal_probs[valid_m]
     fig, ax = plt.subplots(figsize=(8, 8))
     
     ax.plot([0, 1], [0, 1], linestyle="--", color="gray", label="Perfect Calibration")
+
+    eff_bins = max(3, min(n_bins, len(y_test_true) // 15)) if len(y_test_true) >= 45 else max(2, min(n_bins, len(y_test_true)))
+    ece_raw = _compute_quantile_ece(y_test_true, raw_probs, n_bins=eff_bins)
+    ece_cal = _compute_quantile_ece(y_test_true, cal_probs, n_bins=eff_bins)
     
-    prob_true_raw, prob_pred_raw = calibration_curve(y_test_true, raw_probs, n_bins=n_bins)
-    ax.plot(prob_pred_raw, prob_true_raw, marker="o", linewidth=2, color="tab:red", label="Uncalibrated (Raw)")
+    prob_true_raw, prob_pred_raw = calibration_curve(y_test_true, raw_probs, n_bins=eff_bins, strategy="quantile")
+    ax.plot(prob_pred_raw, prob_true_raw, marker="o", linewidth=2, color="tab:red", label=f"Uncalibrated (Raw, ECE={ece_raw:.3f})")
     
-    prob_true_cal, prob_pred_cal = calibration_curve(y_test_true, cal_probs, n_bins=n_bins)
-    ax.plot(prob_pred_cal, prob_true_cal, marker="s", linewidth=2, color="tab:blue", label="Calibrated (Platt)")
+    prob_true_cal, prob_pred_cal = calibration_curve(y_test_true, cal_probs, n_bins=eff_bins, strategy="quantile")
+    cal_lbl = (
+        f"Calibrated (Temp. T={temperature:.2f}, ECE={ece_cal:.3f})"
+        if temperature is not None
+        else f"Calibrated (ECE={ece_cal:.3f})"
+    )
+    ax.plot(prob_pred_cal, prob_true_cal, marker="s", linewidth=2, color="tab:blue", label=cal_lbl)
     
     ax.set_title(f"Calibration Diagram: {task_key.replace('_', ' ').title()}", fontsize=18, fontweight="bold", pad=15)
     ax.set_xlabel("Mean Predicted Probability", fontsize=15)
@@ -517,13 +561,13 @@ def plot_test_calibration_curve(y_test_true, raw_probs, cal_probs, task_key, out
     ax.set_xlim([0.0, 1.0])
     ax.set_ylim([0.0, 1.05])
     ax.grid(True, linestyle=":", alpha=0.6)
-    ax.legend(loc="upper left", fontsize=13, frameon=True)
+    ax.legend(loc="upper left", fontsize=12, frameon=True)
     
     plt.tight_layout()
     out_path = output_dir / f"calibration_curve_{task_key}.png"
     plt.savefig(out_path, dpi=200, bbox_inches="tight")
     plt.close()
-    print(f"Saved calibration curve to {out_path.name}")
+    print(f"Saved calibration curve to {out_path.name} (ECE raw={ece_raw:.4f}, cal={ece_cal:.4f})")
 
 
 def _extract_patient_feature_sets(base_test_ds, vocab) -> dict[str, set[str]]:
@@ -1177,19 +1221,19 @@ def main():
 
         if res_val is not None:
             y_val_true = res_val["labels"][:, target_idx]
-            raw_probs_val = 1 / (1 + np.exp(-res_val["logits"][:, target_idx]))
-            _, probs_ft = calibrate_array_pair(
-                y_val_true=y_val_true,
-                y_val_prob=raw_probs_val,
-                y_test_prob=raw_probs_test,
+            probs_ft, fitted_temp = _temperature_scale_logits(
+                val_logits=res_val["logits"][:, target_idx],
+                y_val=y_val_true,
+                test_logits=res_ft["logits"][:, target_idx],
             )
-            print("Post-hoc Platt scaling calibration applied successfully.")
+            print(f"Post-hoc 1-parameter temperature scaling applied (T={fitted_temp:.3f}).")
             plot_test_calibration_curve(
                 y_test_true=y_test_true,
                 raw_probs=raw_probs_test,
                 cal_probs=probs_ft,
                 task_key=task_key,
                 output_dir=OUTPUT_DIR,
+                temperature=fitted_temp,
             )
         else:
             probs_ft = raw_probs_test
