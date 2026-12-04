@@ -581,7 +581,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
         fup_bounds = global_bounds
 
     cluster_names_lookup = {0: "High risk", 1: "Low risk", 2: "Medium risk"}
-    cluster_colors_lookup = {0: "#FF4757", 1: "#00C9A7", 2: "#FFA502"}
+    cluster_colors_lookup = {0: "#FF4757", 1: "#3B82F6", 2: "#A78BFA"}
 
     use_clusterer = getattr(CONFIG, "CLUSTERING_METHOD", "clusterer") == "clusterer"
     cluster_input = coords_2d
@@ -688,7 +688,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
                     "calibrated_risk": round(float(cal_probs[i, idx_h]), 4),
                     "cluster":         c_id,
                     "cluster_name":    cluster_names_lookup.get(c_id, "Medium risk"),
-                    "cluster_color":   cluster_colors_lookup.get(c_id, "#FFA502"),
+                    "cluster_color":   cluster_colors_lookup.get(c_id, "#A78BFA"),
                     "true_label":      1 if raw_lbl == 1 else (0 if raw_lbl == 0 else -100),
                     "summary":         patient_summaries[i],
                     "days_to_event":   days_to_event,
@@ -733,7 +733,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
                     "n_patients":   cluster_sizes.get(c_id, 0),
                     "event_rate":   round(event_rate, 4),
                     "rate_label":   rate_label,
-                    "color":        cluster_colors_lookup.get(c_id, "#FFA502"),
+                    "color":        cluster_colors_lookup.get(c_id, "#A78BFA"),
                     "top_features": precomputed_drivers.get(c_id, {"static": [], "recent": []}),
                 }
 
@@ -779,7 +779,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v16_teav_reltime_mw",
+        "version": "v17_blue_purple_palette",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
@@ -1437,7 +1437,7 @@ def _assemble_task_prediction_payload(
         else:
             assigned_cluster_id = 0 if selected_risk >= 0.50 else 1
             assigned_cluster_name = "High risk" if assigned_cluster_id == 0 else "Low risk"
-            assigned_cluster_color = "#FF4757" if assigned_cluster_id == 0 else "#00C9A7"
+            assigned_cluster_color = "#FF4757" if assigned_cluster_id == 0 else ("#A78BFA" if assigned_cluster_id == 2 else "#3B82F6")
             similar_patients = []
 
         cohort_risks = np.array([p["risk_score"] for p in cohort_pts]) if cohort_pts else np.array([0.5])

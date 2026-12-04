@@ -232,11 +232,18 @@ window.AIIDKIT_CHARTS = (() => {
         .attr('cx', d => _umapCurScaleX(d.umap_x))
         .attr('cy', d => _umapCurScaleY(d.umap_y));
       if (_umapPatientG) {
-        _umapPatientG.selectAll('line.umap-traj-seg')
-          .attr('x1', d => _umapCurScaleX(d.p1.umap_x))
-          .attr('y1', d => _umapCurScaleY(d.p1.umap_y))
-          .attr('x2', d => _umapCurScaleX(d.p2.umap_x))
-          .attr('y2', d => _umapCurScaleY(d.p2.umap_y));
+        const splineGen = d3.line()
+          .x(d => _umapCurScaleX(d.umap_x))
+          .y(d => _umapCurScaleY(d.umap_y))
+          .curve(d3.curveCatmullRom.alpha(0.5));
+        _umapPatientG.selectAll('path.umap-traj-spline-halo, path.umap-traj-spline')
+          .attr('d', d => splineGen(d));
+        const splineEl = _umapPatientG.select('path.umap-traj-spline').node();
+        const trailLayer = _umapPatientG.select('g.umap-traj-trail');
+        if (splineEl && !trailLayer.empty()) {
+          const pts = d3.select(splineEl).datum() || [];
+          _renderTrajTrailDots(trailLayer, splineEl, pts, _umapCurScaleX, _umapCurScaleY);
+        }
         _umapPatientG.selectAll('g.umap-traj-milestone')
           .attr('transform', d => `translate(${_umapCurScaleX(d.umap_x)},${_umapCurScaleY(d.umap_y)})`);
         _umapPatientG.selectAll('g.umap-active-star')
@@ -382,9 +389,9 @@ window.AIIDKIT_CHARTS = (() => {
         { label: 'High risk', color: '#FF4757' },
       ];
       if (hasMedium) {
-        colorItems.push({ label: 'Medium risk', color: '#FFA502' });
+        colorItems.push({ label: 'Medium risk', color: '#A78BFA' });
       }
-      colorItems.push({ label: 'Low risk', color: '#00C9A7' });
+      colorItems.push({ label: 'Low risk', color: '#3B82F6' });
     } else if (mode === 'risk') {
       colorItems = [
         { label: 'High risk', color: '#FF4757' },
@@ -451,14 +458,62 @@ window.AIIDKIT_CHARTS = (() => {
 
     if (hasTraj) {
       const trRow = lg.append('g').attr('transform', `translate(0,${nextRowIdx * rowH})`);
-      trRow.append('line')
-        .attr('x1', symX - legStarOuter).attr('x2', symX + legStarOuter)
-        .attr('y1', cy).attr('y2', cy)
-        .attr('stroke', '#F59E0B').attr('stroke-width', 2.2);
+      const xL = symX - legStarOuter;
+      const xR = symX + legStarOuter;
+      trRow.append('path')
+        .attr('d', `M${xL},${cy + 2} Q${symX},${cy - 4.5} ${xR},${cy + 1.5}`)
+        .attr('fill', 'none')
+        .attr('stroke', '#F59E0B')
+        .attr('stroke-width', 1.8)
+        .attr('stroke-linecap', 'round')
+        .attr('opacity', 0.45);
       trRow.append('circle')
-        .attr('cx', symX).attr('cy', cy).attr('r', Math.max(2.5, legDotR * 0.68))
-        .attr('fill', '#FFD700').attr('stroke', strokeColor).attr('stroke-width', 1.2);
+        .attr('cx', xL + (xR - xL) * 0.25).attr('cy', cy - 0.5).attr('r', 1.8)
+        .attr('fill', '#FFD700').attr('opacity', 0.42);
+      trRow.append('circle')
+        .attr('cx', symX + 1.5).attr('cy', cy - 0.8).attr('r', Math.max(2.4, legDotR * 0.65))
+        .attr('fill', '#FFD700').attr('stroke', strokeColor).attr('stroke-width', 1.0)
+        .attr('opacity', 0.82);
       _legText(trRow, 'Patient course');
+    }
+  }
+
+  // Render subtle semi-transparent interpolated trail dots along a Catmull-Rom trajectory spline
+  function _renderTrajTrailDots(trailLayer, splineNode, trajPts, sx, sy) {
+    trailLayer.selectAll('*').remove();
+    if (!splineNode || !trajPts || trajPts.length < 2) return;
+    const totalLen = splineNode.getTotalLength();
+    if (!Number.isFinite(totalLen) || totalLen < 16) return;
+
+    const landmarks = trajPts.map(pt => ({ x: sx(pt.umap_x), y: sy(pt.umap_y) }));
+    const spacing = Math.max(14, totalLen / 26);
+    const nSteps = Math.max(2, Math.floor(totalLen / spacing));
+
+    for (let i = 1; i < nSteps; i++) {
+      const t = i / nSteps;
+      const p = splineNode.getPointAtLength(t * totalLen);
+      // Skip trail dots that sit right on top of an exact FUP dot or the active star
+      let tooClose = false;
+      for (let k = 0; k < landmarks.length; k++) {
+        const dx = p.x - landmarks[k].x;
+        const dy = p.y - landmarks[k].y;
+        const minClear = (k === landmarks.length - 1) ? 14 : 9.5;
+        if (dx * dx + dy * dy < minClear * minClear) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+
+      trailLayer.append('circle')
+        .attr('cx', p.x)
+        .attr('cy', p.y)
+        .attr('r', 2.0 + 1.1 * t)
+        .attr('fill', '#FFD700')
+        .attr('stroke', '#F59E0B')
+        .attr('stroke-width', 0.7)
+        .attr('opacity', 0.18 + 0.34 * t)
+        .style('pointer-events', 'none');
     }
   }
 
@@ -508,50 +563,51 @@ window.AIIDKIT_CHARTS = (() => {
       tip = d3.select(container).append('div').attr('class', 'umap-tooltip');
     }
 
-    // 1. Draw longitudinal patient trajectory across past FUP landmarks only (up to activeFup star)
+    // 1. Draw smooth semi-transparent spline trajectory across past FUP landmarks (up to activeFup star)
     const pastTraj = activeTraj.filter(pt => pt.fup <= activeFup);
     if (_showTrajectory && pastTraj.length > 1) {
       const trajG = _umapPatientG.append('g').attr('class', 'umap-trajectory-layer');
+      const splineGen = d3.line()
+        .x(d => sx(d.umap_x))
+        .y(d => sy(d.umap_y))
+        .curve(d3.curveCatmullRom.alpha(0.5));
 
-      // Draw solid segment-by-segment lines up to activeFup
-      for (let i = 0; i < pastTraj.length - 1; i++) {
-        const p1 = pastTraj[i];
-        const p2 = pastTraj[i + 1];
-        const x1 = sx(p1.umap_x);
-        const y1 = sy(p1.umap_y);
-        const x2 = sx(p2.umap_x);
-        const y2 = sy(p2.umap_y);
+      // Subtle soft halo under the spline
+      trajG.append('path')
+        .datum(pastTraj)
+        .attr('class', 'umap-traj-spline-halo')
+        .attr('d', splineGen)
+        .attr('fill', 'none')
+        .attr('stroke', haloStroke)
+        .attr('stroke-width', 4.6)
+        .attr('stroke-linecap', 'round')
+        .attr('opacity', 0.28)
+        .style('pointer-events', 'none');
 
-        // Subtle high-contrast halo under segment
-        trajG.append('line')
-          .datum({ p1, p2 })
-          .attr('class', 'umap-traj-seg')
-          .attr('x1', x1).attr('y1', y1)
-          .attr('x2', x2).attr('y2', y2)
-          .attr('stroke', haloStroke)
-          .attr('stroke-width', 5.2)
-          .attr('stroke-linecap', 'round')
-          .attr('opacity', 0.75);
+      // Smooth semi-transparent golden spline (no heavy arrowheads)
+      const splinePath = trajG.append('path')
+        .datum(pastTraj)
+        .attr('class', 'umap-traj-spline')
+        .attr('d', splineGen)
+        .attr('fill', 'none')
+        .attr('stroke', pathColor)
+        .attr('stroke-width', 2.2)
+        .attr('stroke-linecap', 'round')
+        .attr('opacity', 0.36)
+        .style('pointer-events', 'none');
 
-        trajG.append('line')
-          .datum({ p1, p2 })
-          .attr('class', 'umap-traj-seg')
-          .attr('x1', x1).attr('y1', y1)
-          .attr('x2', x2).attr('y2', y2)
-          .attr('stroke', pathColor)
-          .attr('stroke-width', 2.6)
-          .attr('stroke-dasharray', 'none')
-          .attr('stroke-linecap', 'round')
-          .attr('opacity', 0.95)
-          .attr('marker-end', 'url(#umap-traj-arrow)');
-      }
+      // Semi-transparent interpolated trail dots between FUPs (fading in toward activeFup)
+      const trailLayer = trajG.append('g').attr('class', 'umap-traj-trail');
+      _renderTrajTrailDots(trailLayer, splinePath.node(), pastTraj, sx, sy);
 
-      // Draw clickable milestone nodes at each past FUP landmark (strictly before activeFup)
-      pastTraj.forEach(pt => {
+      // Clickable milestone nodes at each exact past FUP landmark (more opaque than trail dots)
+      pastTraj.forEach((pt, idx) => {
         if (pt.fup === activeFup) return;
         const mx = sx(pt.umap_x);
         const my = sy(pt.umap_y);
-        const nodeR = Math.max(4.8, _umapDotR * 1.15);
+        const nodeR = Math.max(4.4, _umapDotR * 1.05);
+        const progress = pastTraj.length > 1 ? (idx / (pastTraj.length - 1)) : 0.5;
+        const baseOpacity = 0.62 + 0.24 * progress;
 
         const mGroup = trajG.append('g')
           .datum(pt)
@@ -570,8 +626,8 @@ window.AIIDKIT_CHARTS = (() => {
           .attr('r', nodeR)
           .attr('fill', '#FFD700')
           .attr('stroke', starStroke)
-          .attr('stroke-width', 2)
-          .attr('opacity', 0.95);
+          .attr('stroke-width', 1.5)
+          .attr('opacity', baseOpacity);
 
         // Compact day label next to milestone node
         const lblText = `${pt.fup}d`;
@@ -580,17 +636,18 @@ window.AIIDKIT_CHARTS = (() => {
           .attr('y', -nodeR - 5)
           .attr('text-anchor', 'middle')
           .attr('font-family', "'Inter', sans-serif")
-          .attr('font-size', `${_scaledPx(0.60)}px`)
-          .attr('font-weight', '700')
+          .attr('font-size', `${_scaledPx(0.58)}px`)
+          .attr('font-weight', '600')
           .attr('fill', isLight ? '#111827' : '#F3F4F6')
           .attr('stroke', haloStroke)
-          .attr('stroke-width', 3)
+          .attr('stroke-width', 2.8)
           .attr('paint-order', 'stroke')
+          .attr('opacity', 0.85)
           .text(lblText);
 
         mGroup
           .on('mouseenter mouseover', function (ev) {
-            mCircle.attr('r', nodeR * 1.3).attr('stroke-width', 2.8);
+            mCircle.attr('r', nodeR * 1.3).attr('stroke-width', 2.4).attr('opacity', 1.0);
             const bx = container.getBoundingClientRect();
             const tipW = 215;
             const ex = ev.clientX - bx.left;
@@ -614,7 +671,7 @@ window.AIIDKIT_CHARTS = (() => {
               `);
           })
           .on('mouseleave mouseout', function () {
-            mCircle.attr('r', nodeR).attr('stroke-width', 2);
+            mCircle.attr('r', nodeR).attr('stroke-width', 1.5).attr('opacity', baseOpacity);
             tip.classed('visible', false);
           })
           .on('click', function (ev) {
@@ -695,7 +752,7 @@ window.AIIDKIT_CHARTS = (() => {
         const scoreVal = pData.risk_scores?.[horizonKey] ?? pData.risk_score ?? 0;
         const scoreInt = Math.round(scoreVal * 100);
         const catName = _escHtml(pData.risk_category || pData.cluster_name || 'Active Patient');
-        const catColor = _escHtml(pData.risk_color || pData.cluster_color || (catName === 'Medium risk' ? '#FFA502' : catName === 'Low risk' ? '#00C9A7' : '#FF4757'));
+        const catColor = _escHtml(pData.risk_color || pData.cluster_color || (catName === 'Medium risk' ? '#A78BFA' : catName === 'Low risk' ? '#3B82F6' : '#FF4757'));
         const horizonLabel = _shortHorizonLabel(activeHorizon);
 
         let nextEv = 'Stable course (no imminent event)';
@@ -1027,8 +1084,8 @@ window.AIIDKIT_CHARTS = (() => {
 
     const metaByCluster = {
       '0': { label: 'High risk', color: '#FF4757', bg: 'rgba(255, 71, 87, 0.11)', border: 'rgba(255, 71, 87, 0.35)', note: '' },
-      '1': { label: 'Low risk', color: '#00C9A7', bg: 'rgba(0, 201, 167, 0.11)', border: 'rgba(0, 201, 167, 0.35)', note: '' },
-      '2': { label: 'Medium risk', color: '#FFA502', bg: 'rgba(255, 165, 2, 0.13)', border: 'rgba(255, 165, 2, 0.42)', note: ' · intermediate' },
+      '1': { label: 'Low risk', color: '#3B82F6', bg: 'rgba(59, 130, 246, 0.11)', border: 'rgba(59, 130, 246, 0.35)', note: '' },
+      '2': { label: 'Medium risk', color: '#A78BFA', bg: 'rgba(167, 139, 250, 0.13)', border: 'rgba(167, 139, 250, 0.42)', note: ' · intermediate' },
     };
     const meta = metaByCluster[cidStr];
     if (!meta) {
@@ -1608,9 +1665,11 @@ window.AIIDKIT_CHARTS = (() => {
     }));
 
     // ----------------------------------------------------------------
-    // Collect & Resolve Callout Annotations (User Strategy + 2D Anti-Collision)
+    // Collect & Resolve Callout Annotations (Top-Impact + Guaranteed Non-Overlapping 2D Placement)
     // ----------------------------------------------------------------
-    const calloutCandidates = [];
+    const MAX_CALLOUTS = 5;
+    const MIN_CALLOUT_DELTA = 4.0;
+    const rawCandidates = [];
 
     timelineData.forEach((d, idx) => {
       const cx = xScale(d.day);
@@ -1618,7 +1677,7 @@ window.AIIDKIT_CHARTS = (() => {
       const absDelta = Math.abs(d.delta);
       const dotR = d.isBaseline ? 5.0 : 6.5;
 
-      if (!d.isBaseline && absDelta >= 2.5 && d.mainEvent) {
+      if (!d.isBaseline && absDelta >= MIN_CALLOUT_DELTA && d.mainEvent) {
         const sign = d.delta > 0 ? '+' : '';
         const entityLabel = d.mainEvent.entity === 'Infection' ? 'Previous infection' : d.mainEvent.entity;
         const calloutText = `${sign}${d.delta.toFixed(1)}%: ${entityLabel}`;
@@ -1647,25 +1706,14 @@ window.AIIDKIT_CHARTS = (() => {
         const padY = 4;
         const boxW = bbox.width + padX * 2;
         const boxH = bbox.height + padY * 2;
+        const prefSide = d.delta > 0 ? 'below' : 'above';
 
-        const isRed = d.delta > 0;
-        let targetSide = isRed ? 'below' : 'above';
-
-        if (targetSide === 'below' && cy > iH - 35) {
-          targetSide = 'above';
-        } else if (targetSide === 'above' && cy < 25) {
-          targetSide = 'below';
-        }
-
-        const clampedX = Math.max(boxW / 2 + 4, Math.min(iW - boxW / 2 - 4, cx));
-        // Generous initial vertical gap (longer dashed connecting lines)
-        const idealY = targetSide === 'above' ? (cy - 58) : (cy + 58);
-
-        calloutCandidates.push({
+        rawCandidates.push({
           idx,
           d,
           cx,
           cy,
+          absDelta,
           dotR,
           calloutText,
           calloutTextColor,
@@ -1673,90 +1721,88 @@ window.AIIDKIT_CHARTS = (() => {
           calloutBg,
           boxW,
           boxH,
-          x: clampedX,
-          y: idealY,
-          targetSide
+          targetSide: prefSide,
+          x: cx,
+          y: cy
         });
       }
     });
 
-    calloutCandidates.sort((a, b) => a.cx - b.cx || a.cy - b.cy);
+    // Prioritize highest-impact events first so the most clinically important shifts always get prime slots
+    rawCandidates.sort((a, b) => b.absDelta - a.absDelta || a.cx - b.cx);
 
-    // Initial separation pass: push overlapping boxes further vertically (support long stems!)
-    for (let i = 0; i < calloutCandidates.length; i++) {
-      for (let j = i + 1; j < calloutCandidates.length; j++) {
-        const c1 = calloutCandidates[i];
-        const c2 = calloutCandidates[j];
-        const dx = Math.abs(c1.x - c2.x);
-        const reqX = (c1.boxW + c2.boxW) / 2 + 6;
+    // Hint pill exclusion zone at top-center ("Click any node to inspect event attribution")
+    const hintBox = { x: iW / 2, y: -14, halfW: 118, halfH: 15 };
 
-        if (dx < reqX) {
-          const dy = Math.abs(c1.y - c2.y);
-          const reqY = (c1.boxH + c2.boxH) / 2 + 6;
-          if (dy < reqY) {
-            const pushDist = reqY - dy;
-            if (c2.targetSide === 'above') {
-              c2.y -= pushDist;
-            } else if (c2.targetSide === 'below') {
-              c2.y += pushDist;
-            } else {
-              if (c2.y >= c1.y) c2.y += pushDist; else c2.y -= pushDist;
+    const calloutCandidates = [];
+    const yOffsets = [36, 62, 88, 114, 140];
+    const xNudges = [0, -28, 28, -56, 56, -84, 84];
+
+    for (const cand of rawCandidates) {
+      if (calloutCandidates.length >= MAX_CALLOUTS) break;
+      const halfW = cand.boxW / 2;
+      const halfH = cand.boxH / 2;
+      const minX = halfW + 4;
+      const maxX = iW - halfW - 4;
+      const minY = -20 + halfH;
+      const maxY = iH - 6 - halfH;
+
+      const sides = cand.targetSide === 'below' ? ['below', 'above'] : ['above', 'below'];
+      let bestSlot = null;
+
+      for (const side of sides) {
+        const dir = side === 'below' ? 1 : -1;
+        for (const dyOff of yOffsets) {
+          const ty = cand.cy + dir * dyOff;
+          if (ty < minY || ty > maxY) continue;
+
+          for (const dxOff of xNudges) {
+            const tx = Math.max(minX, Math.min(maxX, cand.cx + dxOff));
+
+            // 1. Check top-center hint pill overlap
+            if (Math.abs(tx - hintBox.x) < halfW + hintBox.halfW + 6 &&
+                Math.abs(ty - hintBox.y) < halfH + hintBox.halfH + 4) {
+              continue;
+            }
+
+            // 2. Check overlap with all node dots on the curve
+            let hitsDot = false;
+            for (const dot of allDots) {
+              if (Math.abs(tx - dot.cx) < halfW + dot.r + 8 &&
+                  Math.abs(ty - dot.cy) < halfH + dot.r + 10) {
+                hitsDot = true;
+                break;
+              }
+            }
+            if (hitsDot) continue;
+
+            // 3. Check overlap with already-placed callout badges
+            let hitsBox = false;
+            for (const placed of calloutCandidates) {
+              if (Math.abs(tx - placed.x) < halfW + placed.boxW / 2 + 8 &&
+                  Math.abs(ty - placed.y) < halfH + placed.boxH / 2 + 6) {
+                hitsBox = true;
+                break;
+              }
+            }
+            if (hitsBox) continue;
+
+            const sidePenalty = (side !== cand.targetSide) ? 45 : 0;
+            const cost = Math.abs(ty - cand.cy) + 0.75 * Math.abs(tx - cand.cx) + sidePenalty;
+            if (!bestSlot || cost < bestSlot.cost) {
+              bestSlot = { x: tx, y: ty, side, cost };
             }
           }
         }
       }
-    }
 
-    // Dot-clearing pass: ensure NO speech bubble box overlaps ANY dot on the chart!
-    calloutCandidates.forEach(c => {
-      allDots.forEach(dot => {
-        const dx = Math.abs(c.x - dot.cx);
-        const dy = Math.abs(c.y - dot.cy);
-        const clearMarginX = c.boxW / 2 + dot.r + 10;
-        const clearMarginY = c.boxH / 2 + dot.r + 14;
-
-        if (dx < clearMarginX && dy < clearMarginY) {
-          // Push box vertically clear of this dot!
-          if (c.targetSide === 'above') {
-            c.y = Math.min(c.y, dot.cy - clearMarginY - 8);
-          } else {
-            c.y = Math.max(c.y, dot.cy + clearMarginY + 8);
-          }
-        }
-      });
-    });
-
-    // Multi-pass relaxation solver to finalize 2D spacing
-    for (let iter = 0; iter < 12; iter++) {
-      let moved = false;
-      for (let i = 0; i < calloutCandidates.length; i++) {
-        for (let j = i + 1; j < calloutCandidates.length; j++) {
-          const c1 = calloutCandidates[i];
-          const c2 = calloutCandidates[j];
-          const dx = Math.abs(c1.x - c2.x);
-          const dy = Math.abs(c1.y - c2.y);
-          const reqX = (c1.boxW + c2.boxW) / 2 + 6;
-          const reqY = (c1.boxH + c2.boxH) / 2 + 6;
-
-          if (dx < reqX && dy < reqY) {
-            const overlapY = reqY - dy;
-            if (c2.targetSide === 'above') {
-              c2.y -= overlapY;
-            } else {
-              c2.y += overlapY;
-            }
-            moved = true;
-          }
-        }
+      if (bestSlot) {
+        cand.x = bestSlot.x;
+        cand.y = bestSlot.y;
+        cand.targetSide = bestSlot.side;
+        calloutCandidates.push(cand);
       }
-      if (!moved) break;
     }
-
-    // Clamp final positions to plot bounds
-    calloutCandidates.forEach(c => {
-      c.y = Math.max(-20, Math.min(iH - 12, c.y));
-      c.x = Math.max(c.boxW / 2 + 4, Math.min(iW - c.boxW / 2 - 4, c.x));
-    });
 
     // Render resolved callout badges and leader stems strictly up to cutoffFup (positions remain 100% fixed!)
     calloutCandidates.forEach(c => {

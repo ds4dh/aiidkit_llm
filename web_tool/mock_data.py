@@ -61,7 +61,7 @@ CLUSTER_PROFILES = [
     {
         "id": 1,
         "name": "Low risk",
-        "color": "#00C9A7",
+        "color": "#3B82F6",
         "n": 130,
         "base_risk": 0.08,
         "risk_std": 0.035,

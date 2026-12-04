@@ -27,11 +27,11 @@
   --swiss-red:      #E11D48;
 
   /* Semantic Risk Palette */
-  --risk-low:       #10B981;
-  --risk-mod:       #F59E0B;
+  --risk-low:       #3B82F6;
+  --risk-mod:       #A78BFA;
   --risk-high:      #F43F5E;
   --risk-vhigh:     #E11D48;
-  --color-risk-mod: #F59E0B;
+  --color-risk-mod: #A78BFA;
 
   /* Text */
   --text:           #F3F4F6;
@@ -89,11 +89,11 @@ html[data-theme="light"] {
   --swiss-red:      #E11D48;
 
   /* Semantic Risk Colors */
-  --risk-low:       #059669;
-  --risk-mod:       #D97706;
+  --risk-low:       #2563EB;
+  --risk-mod:       #8B5CF6;
   --risk-high:      #E11D48;
   --risk-vhigh:     #BE123C;
-  --color-risk-mod: #D97706;
+  --color-risk-mod: #8B5CF6;
 
   /* Crisp Charcoal Typography */
   --text:           #111827;
