@@ -1318,6 +1318,14 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
                 else None
             )
 
+            has_static_hook = (
+                use_static_cond
+                and "static_value_id" in input_dict
+                and hasattr(model.patient_embedder, "static_value_embedding_hook")
+            )
+            dyn_set = set(dyn_idx)
+            st_idx = [i for i in range(n_events) if i not in dyn_set] if has_static_hook else []
+
             with torch.no_grad():
                 inp_val_emb = model.patient_embedder.encode_values(val, input_dict.get("value_num")).detach().float()
                 base_val_emb = model.patient_embedder.encode_values(baseline_val, baseline_val_num).detach().float()
@@ -1325,30 +1333,58 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
                 alphas = torch.linspace(1.0 / n_steps, 1.0, n_steps, device=device, dtype=torch.float32).view(n_steps, 1, 1)
                 interp_val_emb = (base_val_emb + alphas * (inp_val_emb - base_val_emb)).to(dtype=model_dtype).detach()
 
+                interp_st_emb = None
+                diff_st_emb = None
+                if has_static_hook and st_idx:
+                    st_val = input_dict["static_value_id"]
+                    st_base_val = torch.where(st_val < 5, st_val, torch.zeros_like(st_val))
+                    st_base_vnum = (
+                        torch.full_like(input_dict["static_value_num"], float("nan"))
+                        if "static_value_num" in input_dict
+                        else None
+                    )
+                    inp_st_emb = model.patient_embedder.encode_values(st_val, input_dict.get("static_value_num")).detach().float()
+                    base_st_emb = model.patient_embedder.encode_values(st_base_val, st_base_vnum).detach().float()
+                    diff_st_emb = (inp_st_emb - base_st_emb).squeeze(0)
+                    interp_st_emb = (base_st_emb + alphas * (inp_st_emb - base_st_emb)).to(dtype=model_dtype).detach()
+
             interp_val_emb.requires_grad_(True)
+            if interp_st_emb is not None:
+                interp_st_emb.requires_grad_(True)
+
             rep_input_dict = {
                 k: (v.repeat(n_steps) if v.ndim == 1 else v.repeat(n_steps, *([1] * (v.ndim - 1))))
                 for k, v in input_dict.items()
             }
             rep_attn_mask = attn_mask.repeat(n_steps, 1)
 
-            hook_handle = model.patient_embedder.value_embedding_hook.register_forward_hook(
-                lambda module, inputs, output: interp_val_emb
-            )
+            hook_handles = [
+                model.patient_embedder.value_embedding_hook.register_forward_hook(
+                    lambda module, inputs, output: interp_val_emb
+                )
+            ]
+            if interp_st_emb is not None:
+                hook_handles.append(
+                    model.patient_embedder.static_value_embedding_hook.register_forward_hook(
+                        lambda module, inputs, output: interp_st_emb
+                    )
+                )
             try:
                 with torch.enable_grad():
                     with _autocast_ctx(device_type, model_dtype):
                         outputs_ig = model(input_dict=rep_input_dict, attention_mask=rep_attn_mask)
                         probs_ig = torch.sigmoid(outputs_ig.logits.float())
 
+                    grad_targets = [interp_val_emb, interp_st_emb] if interp_st_emb is not None else [interp_val_emb]
                     for idx_c, col_idx in enumerate(cols):
                         retain = idx_c < (len(cols) - 1)
                         grads = torch.autograd.grad(
                             probs_ig[:, col_idx].sum(),
-                            interp_val_emb,
+                            grad_targets,
                             retain_graph=retain,
-                        )[0].float()
-                        avg_grad = grads.mean(dim=0)
+                            allow_unused=True,
+                        )
+                        avg_grad = grads[0].float().mean(dim=0)
                         token_attr = (avg_grad * diff_val_emb).sum(dim=-1).detach().cpu().numpy()
 
                         aligned = np.zeros(n_events, dtype=np.float64)
@@ -1369,41 +1405,20 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
                             for di, orig_i in enumerate(dyn_idx):
                                 if orig_i < n_events:
                                     aligned[orig_i] = dyn_aligned[di]
+
+                        if interp_st_emb is not None and len(grads) > 1 and grads[1] is not None:
+                            st_avg_grad = grads[1].float().mean(dim=0)
+                            st_token_attr = (st_avg_grad * diff_st_emb).sum(dim=-1).detach().cpu().numpy()
+                            n_st = min(len(st_idx), len(st_token_attr))
+                            for si in range(n_st):
+                                orig_i = st_idx[si]
+                                if orig_i < n_events:
+                                    aligned[orig_i] = float(st_token_attr[si])
+
                         event_scores_by_col[col_idx] = aligned
             finally:
-                hook_handle.remove()
-
-            # Compute exact single-batch leave-one-out attributions for static baseline tokens
-            if use_static_cond and "static_attention_mask" in input_dict:
-                dyn_set = set(dyn_idx)
-                st_idx = [i for i in range(n_events) if i not in dyn_set]
-                n_st = min(len(st_idx), int(input_dict["static_attention_mask"].shape[1]))
-                if n_st > 0:
-                    with torch.no_grad():
-                        with _autocast_ctx(device_type, model_dtype):
-                            full_probs = torch.sigmoid(
-                                model(input_dict=input_dict, attention_mask=attn_mask).logits.float()
-                            )[0].cpu().numpy()
-                        loo_input = {
-                            k: (v.repeat(n_st) if v.ndim == 1 else v.repeat(n_st, *([1] * (v.ndim - 1)))).clone()
-                            for k, v in input_dict.items()
-                        }
-                        loo_attn = attn_mask.repeat(n_st, 1)
-                        st_diag = torch.arange(n_st, device=device)
-                        loo_input["static_attention_mask"][st_diag, st_diag] = 0
-                        with _autocast_ctx(device_type, model_dtype):
-                            loo_probs = torch.sigmoid(
-                                model(input_dict=loo_input, attention_mask=loo_attn).logits.float()
-                            ).cpu().numpy()
-                    for col_idx in cols:
-                        aligned = event_scores_by_col.get(col_idx)
-                        if aligned is None:
-                            continue
-                        st_deltas = full_probs[col_idx] - loo_probs[:, col_idx]
-                        for si in range(n_st):
-                            orig_i = st_idx[si]
-                            if orig_i < n_events:
-                                aligned[orig_i] = float(st_deltas[si])
+                for hh in hook_handles:
+                    hh.remove()
 
         if event_scores_by_col:
             _lru_put(_IG_TASK_CACHE, ig_key, event_scores_by_col, maxsize=384)

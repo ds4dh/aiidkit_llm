@@ -1027,6 +1027,8 @@ class PatientEmbeddingLayer(nn.Module):
         # Explicit hooks for Captum attribution analysis (identity layers)
         self.value_embedding_hook = nn.Identity()
         self.aggregated_embedding_hook = nn.Identity()
+        self.static_value_embedding_hook = nn.Identity()
+        self.static_aggregated_embedding_hook = nn.Identity()
 
     def add_time_embeddings(
         self,
@@ -1079,10 +1081,13 @@ class PatientEmbeddingLayer(nn.Module):
         for key in self.eav_keys:
             st_key = f"static_{key}"
             if key == "value_id":
-                st_embeds.append(self.encode_values(kwargs[st_key], kwargs.get("static_value_num")))
+                sv_emb = self.encode_values(kwargs[st_key], kwargs.get("static_value_num"))
+                sv_emb = self.static_value_embedding_hook(sv_emb)
+                st_embeds.append(sv_emb)
             else:
                 st_embeds.append(self.token_embedding(kwargs[st_key]))
         st_x = self.eav_projector(torch.cat(st_embeds, dim=-1))
+        st_x = self.static_aggregated_embedding_hook(st_x)
         st_mask = kwargs.get("static_attention_mask")
         self._last_static_tokens = st_x
         self._last_static_mask = st_mask

@@ -548,26 +548,23 @@ def main():
 
 
 class ForwardWrapperForCaptum(torch.nn.Module):
-    def __init__(self, model, pad_id: int = 0):
+    def __init__(self, model, pad_id: int = 0, has_val_num: bool = True, has_static: bool = False):
         super().__init__()
         self.model = model
         self.pad_id = pad_id
+        self.has_val_num = has_val_num
+        self.has_static = has_static
 
-    def forward(
-        self,
-        entity_id,
-        attribute_id,
-        value_id,
-        days_since_tpx,
-        value_num=None,
-        attention_mask=None,
-        landmark_fup=None,
-        static_entity_id=None,
-        static_attribute_id=None,
-        static_value_id=None,
-        static_value_num=None,
-        static_attention_mask=None,
-    ):
+    def forward(self, *args):
+        idx = 0
+        entity_id = args[idx]; idx += 1
+        attribute_id = args[idx]; idx += 1
+        value_id = args[idx]; idx += 1
+        days_since_tpx = args[idx]; idx += 1
+        value_num = None
+        if self.has_val_num:
+            value_num = args[idx]; idx += 1
+
         input_dict = {
             "entity_id": entity_id,
             "attribute_id": attribute_id,
@@ -576,16 +573,23 @@ class ForwardWrapperForCaptum(torch.nn.Module):
         }
         if value_num is not None:
             input_dict["value_num"] = value_num
+
+        if self.has_static:
+            input_dict["static_entity_id"] = args[idx]; idx += 1
+            input_dict["static_attribute_id"] = args[idx]; idx += 1
+            input_dict["static_value_id"] = args[idx]; idx += 1
+            if self.has_val_num:
+                input_dict["static_value_num"] = args[idx]; idx += 1
+
+        # Remaining args come from Captum `additional_forward_args`
+        attention_mask = args[idx] if idx < len(args) else None; idx += 1
+        landmark_fup = args[idx] if idx < len(args) else None; idx += 1
+        static_attention_mask = args[idx] if idx < len(args) else None; idx += 1
+
         if landmark_fup is not None:
             input_dict["landmark_fup"] = landmark_fup
-        if static_entity_id is not None:
-            input_dict["static_entity_id"] = static_entity_id
-            input_dict["static_attribute_id"] = static_attribute_id
-            input_dict["static_value_id"] = static_value_id
-            if static_value_num is not None:
-                input_dict["static_value_num"] = static_value_num
-            if static_attention_mask is not None:
-                input_dict["static_attention_mask"] = static_attention_mask
+        if self.has_static and static_attention_mask is not None:
+            input_dict["static_attention_mask"] = static_attention_mask
         if attention_mask is None:
             attention_mask = ((entity_id != self.pad_id) | (attribute_id != self.pad_id) | (value_id != self.pad_id)).long()
         outputs = self.model(input_dict=input_dict, attention_mask=attention_mask)
@@ -687,7 +691,11 @@ def extract_attributions(
         if os.environ.get("RESUME_ATTRIBUTIONS", "1") == "1" and meta_sidecar is not None and meta_sidecar.exists():
             try:
                 cached_meta = json.loads(meta_sidecar.read_text())
-                if cached_meta.get("ckpt_sig") == ckpt_sig and cached_meta.get("target_idx") == target_idx:
+                if (
+                    cached_meta.get("ckpt_sig") == ckpt_sig
+                    and cached_meta.get("target_idx") == target_idx
+                    and cached_meta.get("schema_version") == "joint_static_v2"
+                ):
                     print(f" -> Verified matching checkpoint cache ({csv_path.name}); reusing attributions...")
                     return apply_slice_relative_binning(pd.read_csv(csv_path), mode=binning_mode)
             except Exception:
@@ -697,16 +705,24 @@ def extract_attributions(
     loader = DataLoader(subset, batch_size=32, collate_fn=collator.torch_call)
     id2word = {v: k for k, v in vocab.items()} if isinstance(vocab, dict) else vocab
     model.eval()
-    wrapper = ForwardWrapperForCaptum(model).to(device)
+
+    pe = model.patient_embedder
+    use_joint_static = bool(
+        getattr(pe, "use_static_conditioning", False)
+        and getattr(pe, "static_encoder", None) is not None
+        and hasattr(pe, "static_value_embedding_hook")
+    )
+    has_val_num_cfg = bool(getattr(pe, "use_numerical_embedding", False))
+    wrapper = ForwardWrapperForCaptum(model, has_val_num=has_val_num_cfg, has_static=use_joint_static).to(device)
     wrapper.eval()
-    
+
     if ATTRIBUTIONS_TO_VALUES_ONLY:
-        target_layer = model.patient_embedder.value_embedding_hook
+        target_layer = [pe.value_embedding_hook, pe.static_value_embedding_hook] if use_joint_static else pe.value_embedding_hook
     else:
-        target_layer = model.patient_embedder.aggregated_embedding_hook
-    
+        target_layer = [pe.aggregated_embedding_hook, pe.static_aggregated_embedding_hook] if use_joint_static else pe.aggregated_embedding_hook
+
     lig = LayerIntegratedGradients(wrapper, target_layer)
-    
+
     collected_data = []
     n_skipped_delta = 0
     n_total_patients = 0
@@ -717,70 +733,95 @@ def extract_attributions(
         attr = inp["attribute_id"].to(device)
         val = inp["value_id"].to(device)
         days = inp["days_since_tpx"].to(device)
-        val_num = inp["value_num"].to(device) if "value_num" in inp else None
+        val_num = inp["value_num"].to(device) if (has_val_num_cfg and "value_num" in inp) else None
 
         bos_token_id = vocab.get("[BOS]", 2)
         pad_token_id = vocab.get("[PAD]", 0)
         baseline_ent, baseline_attr, baseline_val, baseline_days = _build_baseline(
-            ent=ent, 
-            attr=attr, 
-            val=val, 
+            ent=ent,
+            attr=attr,
+            val=val,
             days=days,
-            pad_id=pad_token_id, 
+            pad_id=pad_token_id,
             bos_id=bos_token_id,
             time_neutral=USE_TIME_NEUTRAL_BASELINE,
             values_only=ATTRIBUTIONS_TO_VALUES_ONLY,
         )
         attn_mask = batch["attention_mask"].to(device)
         landmark_fup = inp["landmark_fup"].to(device) if "landmark_fup" in inp else None
-        static_ent = inp["static_entity_id"].to(device) if "static_entity_id" in inp else None
-        static_attr = inp["static_attribute_id"].to(device) if "static_attribute_id" in inp else None
-        static_val = inp["static_value_id"].to(device) if "static_value_id" in inp else None
-        static_val_num = inp["static_value_num"].to(device) if "static_value_num" in inp else None
-        static_mask = inp["static_attention_mask"].to(device) if "static_attention_mask" in inp else None
 
-        if val_num is not None:
-            args = (ent, attr, val, days, val_num)
-            baseline_val_num = torch.full_like(val_num, float("nan"))
-            baseline_args = (baseline_ent, baseline_attr, baseline_val, baseline_days, baseline_val_num)
-            extra_args = (attn_mask, landmark_fup, static_ent, static_attr, static_val, static_val_num, static_mask)
-        else:
-            args = (ent, attr, val, days)
-            baseline_args = (baseline_ent, baseline_attr, baseline_val, baseline_days)
-            extra_args = (None, attn_mask, landmark_fup, static_ent, static_attr, static_val, static_val_num, static_mask)
+        static_ent = inp["static_entity_id"].to(device) if (use_joint_static and "static_entity_id" in inp) else None
+        static_attr = inp["static_attribute_id"].to(device) if (use_joint_static and "static_attribute_id" in inp) else None
+        static_val = inp["static_value_id"].to(device) if (use_joint_static and "static_value_id" in inp) else None
+        static_val_num = inp["static_value_num"].to(device) if (use_joint_static and has_val_num_cfg and "static_value_num" in inp) else None
+        static_mask = inp["static_attention_mask"].to(device) if (use_joint_static and "static_attention_mask" in inp) else None
+
+        args_list = [ent, attr, val, days]
+        base_list = [baseline_ent, baseline_attr, baseline_val, baseline_days]
+        if has_val_num_cfg:
+            if val_num is None:
+                val_num = torch.full_like(days, float("nan"), dtype=torch.float32)
+            args_list.append(val_num)
+            base_list.append(torch.full_like(val_num, float("nan")))
+
+        if use_joint_static and static_ent is not None:
+            st_base_ent = static_ent.clone() if ATTRIBUTIONS_TO_VALUES_ONLY else torch.where(static_ent < 5, static_ent, torch.full_like(static_ent, pad_token_id))
+            st_base_attr = static_attr.clone() if ATTRIBUTIONS_TO_VALUES_ONLY else torch.where(static_attr < 5, static_attr, torch.full_like(static_attr, pad_token_id))
+            st_base_val = torch.where(static_val < 5, static_val, torch.full_like(static_val, pad_token_id))
+            args_list.extend([static_ent, static_attr, static_val])
+            base_list.extend([st_base_ent, st_base_attr, st_base_val])
+            if has_val_num_cfg:
+                if static_val_num is None:
+                    static_val_num = torch.full(static_val.shape, float("nan"), device=device, dtype=torch.float32)
+                args_list.append(static_val_num)
+                base_list.append(torch.full_like(static_val_num, float("nan")))
+
+        extra_args = (attn_mask, landmark_fup, static_mask)
 
         try:
-            with torch.inference_mode(False): 
+            with torch.inference_mode(False):
                 attributions, delta = lig.attribute(
-                    inputs=args,
-                    baselines=baseline_args,
+                    inputs=tuple(args_list),
+                    baselines=tuple(base_list),
                     additional_forward_args=extra_args,
                     target=target_idx,
-                    n_steps=NUM_CAPTUM_STEPS,              
+                    n_steps=NUM_CAPTUM_STEPS,
                     return_convergence_delta=True,
-                    internal_batch_size=32,   
+                    internal_batch_size=32,
                 )
         except RuntimeError as e:
             print(f"Skipping batch due to error: {e}")
             continue
-        
-        attrs_sum = attributions.sum(dim=-1).detach().float().cpu().numpy()
-        ent_np = args[0].cpu().numpy()
-        attr_np = args[1].cpu().numpy()
-        val_np = args[2].cpu().numpy()
-        days_np = args[3].cpu().numpy()
-        val_num_np = args[4].detach().float().cpu().numpy() if len(args) > 4 else None
+
+        if isinstance(attributions, (list, tuple)):
+            timed_attr_t, static_attr_t = attributions[0], attributions[1]
+        else:
+            timed_attr_t, static_attr_t = attributions, None
+
+        attrs_sum = timed_attr_t.sum(dim=-1).detach().float().cpu().numpy()
+        st_attrs_sum = static_attr_t.sum(dim=-1).detach().float().cpu().numpy() if static_attr_t is not None else None
+        ent_np = ent.cpu().numpy()
+        attr_np = attr.cpu().numpy()
+        val_np = val.cpu().numpy()
+        days_np = days.cpu().numpy()
+        val_num_np = val_num.detach().float().cpu().numpy() if val_num is not None else None
         mask_np = ((ent_np != 0) | (attr_np != 0) | (val_np != 0)).astype(int)
         delta_np = delta.detach().cpu().numpy()
+
+        st_ent_np = static_ent.cpu().numpy() if static_ent is not None else None
+        st_attr_np = static_attr.cpu().numpy() if static_attr is not None else None
+        st_val_np = static_val.cpu().numpy() if static_val is not None else None
+        st_vnum_np = static_val_num.detach().float().cpu().numpy() if static_val_num is not None else None
+        st_mask_np = static_mask.cpu().numpy() if static_mask is not None else None
 
         for i in range(ent_np.shape[0]):
             n_total_patients += 1
             patient_delta = float(abs(delta_np[i]))
-            
+
             if max_delta is not None and patient_delta > max_delta:
                 n_skipped_delta += 1
-                continue  
-            
+                continue
+
             length = int(mask_np[i].sum())
             seq_ent = ent_np[i, :length]
             seq_attr = attr_np[i, :length]
@@ -788,11 +829,12 @@ def extract_attributions(
             seq_score = attrs_sum[i, :length]
             seq_days = days_np[i, :length]
             seq_val_num = val_num_np[i, :length] if val_num_np is not None else [np.nan] * length
-            
-            for k, (e_id, a_id, v_id, score, day, v_num) in enumerate(
-                zip(seq_ent, seq_attr, seq_val, seq_score, seq_days, seq_val_num)
+
+            for e_id, a_id, v_id, score, day, v_num in zip(
+                seq_ent, seq_attr, seq_val, seq_score, seq_days, seq_val_num
             ):
-                if max(e_id, a_id, v_id) < 5: continue
+                if max(e_id, a_id, v_id) < 5:
+                    continue
                 ent_name = id2word.get(e_id, f"Ent_{e_id}")
                 if entity_filter is not None and not ent_name.startswith(entity_filter):
                     continue
@@ -803,15 +845,45 @@ def extract_attributions(
                 val_name_str = str(val_name).strip()
                 if val_name_str in _UNKNOWN_VALUE_STRINGS:
                     val_name = 'Other / Unknown'
-            
+
                 collected_data.append({
                     "Feature": full_feature_name,
                     "Value": val_name,
                     "Value_Num": float(v_num) if np.isfinite(v_num) else np.nan,
                     "Score": float(score),
                     "Delta": patient_delta,
-                    "Days": float(day)
+                    "Days": float(day),
                 })
+
+            if st_attrs_sum is not None and st_ent_np is not None:
+                st_len = int(st_mask_np[i].sum()) if st_mask_np is not None else st_ent_np.shape[1]
+                for si in range(st_len):
+                    if st_mask_np is not None and st_mask_np[i, si] == 0:
+                        continue
+                    e_id = st_ent_np[i, si]
+                    a_id = st_attr_np[i, si]
+                    v_id = st_val_np[i, si]
+                    if max(e_id, a_id, v_id) < 5:
+                        continue
+                    ent_name = id2word.get(e_id, f"Ent_{e_id}")
+                    if entity_filter is not None and not ent_name.startswith(entity_filter):
+                        continue
+                    attr_name = id2word.get(a_id, f"Attr_{a_id}")
+                    full_feature_name = format_eav_feature_name(ent_name, attr_name, entity_id=int(e_id))
+                    val_name = id2word.get(v_id, f"Val_{v_id}")
+                    val_name_str = str(val_name).strip()
+                    if val_name_str in _UNKNOWN_VALUE_STRINGS:
+                        val_name = 'Other / Unknown'
+                    v_num = st_vnum_np[i, si] if st_vnum_np is not None else np.nan
+
+                    collected_data.append({
+                        "Feature": full_feature_name,
+                        "Value": val_name,
+                        "Value_Num": float(v_num) if np.isfinite(v_num) else np.nan,
+                        "Score": float(st_attrs_sum[i, si]),
+                        "Delta": patient_delta,
+                        "Days": 0.0,
+                    })
 
     if n_skipped_delta > 0:
         print(f"   [Info] Skipped {n_skipped_delta}/{n_total_patients} patients exceeding max_delta={max_delta}")
@@ -820,7 +892,11 @@ def extract_attributions(
     if csv_path:
         df.to_csv(csv_path, index=False)
         if meta_sidecar is not None:
-            meta_sidecar.write_text(json.dumps({"ckpt_sig": ckpt_sig, "target_idx": int(target_idx)}, indent=2))
+            meta_sidecar.write_text(json.dumps({
+                "ckpt_sig": ckpt_sig,
+                "target_idx": int(target_idx),
+                "schema_version": "joint_static_v2",
+            }, indent=2))
     
     return df
 
