@@ -346,7 +346,7 @@ ALL_ABBREVS = {MODEL_DISPLAY_MAP[m] for m in ALL_MODELS}
 
 MODEL_PLOT_ORDER = [*CONTENDER_MODELS, PROPOSED_MODEL]  # contenders first, proposed model last (highlighted in red).
 CONTENDER_PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22"]
-PROPOSED_COLOR = "#d62728"
+PROPOSED_COLOR = "#ef5350"
 COLORS = {
     **{m: CONTENDER_PALETTE[i % len(CONTENDER_PALETTE)] for i, m in enumerate(CONTENDER_MODELS)},
     PROPOSED_MODEL: PROPOSED_COLOR,
@@ -1468,7 +1468,7 @@ def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
     test_rows_info = [
         ("PR-AUC test", "PR-AUC"),
         ("Spec@80% test", "Spec@80%Sens"),
-        ("Net Benefit test", "Net Benefit"),
+        ("NB test", "Net Benefit"),
     ]
     sub_baselines = [MODEL_DISPLAY_MAP[m] for m in CONTENDER_MODELS]
     y_positions = [0.0] if len(sub_baselines) <= 1 else list(np.linspace(0.65, -0.65, len(sub_baselines)))
@@ -1528,18 +1528,19 @@ def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
                         winner_token = str(cache_dict.get(cache_key, "Tie"))
 
                     if winner_token == PROPOSED_DISP:
-                        face_c, edge_c, alpha_v = "#d62728", "#8b0000", 0.85
+                        face_c, edge_c, alpha_v = PROPOSED_COLOR, "#b71c1c", 0.85
                     elif winner_token in sub_baselines:
                         full_name = BASELINE_FULL_NAME_MAP.get(winner_token, winner_token)
                         face_c, edge_c, alpha_v = COLORS.get(full_name, "#f0f0f0"), "#333333", 0.85
                     else:
                         face_c, edge_c, alpha_v = "#f0f0f0", "#cccccc", 0.95
 
+                    slot_label = "TF" if winner_token == PROPOSED_DISP else winner_token
                     ax.add_patch(plt.Rectangle(
                         (w_idx - 0.38, y_positions[b_idx] - 0.25), 0.76, 0.50,
                         facecolor=face_c, edgecolor=edge_c, linewidth=1.0, alpha=alpha_v, zorder=2,
                     ))
-                    ax.text(w_idx, y_positions[b_idx], winner_token, ha="center", va="center",
+                    ax.text(w_idx, y_positions[b_idx], slot_label, ha="center", va="center",
                             fontsize=16, fontweight="bold", color="#000000", zorder=3)
 
             for k in range(n_windows - 1):
