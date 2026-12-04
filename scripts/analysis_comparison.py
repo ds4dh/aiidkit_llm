@@ -354,11 +354,11 @@ COLORS = {
 
 METRIC_MAPPING = [
     ("ROC-AUC", "↑"), ("PR-AUC", "↑"), ("ECE", "↓"),
-    ("Sensitivity", "↑"), ("Precision", "↑"), ("Specificity", "↑"),
+    ("Spec@80%Sens", "↑"), ("Net Benefit", "↑"),
 ]
 MAIN_METRIC_MAPPING = [
     ("ROC-AUC", "↑"), ("PR-AUC", "↑"), ("ECE", "↓"),
-    ("Sensitivity", "↑"), ("Specificity", "↑"),
+    ("Spec@80%Sens", "↑"), ("Net Benefit", "↑"),
 ]
 
 
@@ -366,7 +366,7 @@ MAIN_METRIC_MAPPING = [
 # Cache logic (some computations are long)
 # ================================================================================
 
-CACHE_SCHEMA_VERSION = 9
+CACHE_SCHEMA_VERSION = 10
 
 def _predictions_csv_for_seed(model: str, split: str, task: str, dataset_split: str, horizon: int, seed: int | None = None) -> Path:
     """Resolve the exact CSV path for one model/split/task/horizon, optionally for a specific training seed."""
@@ -659,7 +659,30 @@ def threshold(df, lo, hi, label, task=""):
     return float(thresholds[idx[-1]])
 
 
-def metric(y, p, t, kind):
+def _specificity_at_sensitivity(y: np.ndarray, p: np.ndarray, target_sens: float = TARGET_RECALL) -> float:
+    """Specificity achieved at exact matched sensitivity (`target_sens`) on the ROC curve."""
+    if np.unique(y).size < 2:
+        return 0.0
+    fpr, tpr, _ = roc_curve(y, p)
+    fpr_at_target = float(np.interp(target_sens, tpr, fpr))
+    return float(np.clip(1.0 - fpr_at_target, 0.0, 1.0))
+
+
+def _standardized_net_benefit(y: np.ndarray, p: np.ndarray, p_t: float) -> float:
+    """Standardized Net Benefit `NB(p_t) / prevalence` at clinical threshold `p_t`."""
+    n = len(y)
+    prev = float(np.mean(y == 1)) if n > 0 else 0.0
+    if n == 0 or prev <= 0.0:
+        return 0.0
+    pt_safe = float(np.clip(p_t, 1e-4, 1.0 - 1e-4))
+    b = p >= pt_safe
+    tp = float(np.sum(b & (y == 1)))
+    fp = float(np.sum(b & (y == 0)))
+    nb = (tp / n) - (fp / n) * (pt_safe / (1.0 - pt_safe))
+    return float(nb / prev)
+
+
+def metric(y, p, t, kind, nb_threshold: float | None = None):
     """Evaluate specific performance metrics given labels, probabilities, and threshold."""
     if kind == "ROC-AUC":
         return roc_auc_score(y, p) if np.unique(y).size == 2 else 0.5
@@ -667,6 +690,11 @@ def metric(y, p, t, kind):
         return average_precision_score(y, p) if np.unique(y).size == 2 else 0.0
     if kind == "ECE":
         return ece(y, p)
+    if kind == "Spec@80%Sens":
+        return _specificity_at_sensitivity(y, p, target_sens=TARGET_RECALL)
+    if kind == "Net Benefit":
+        pt = nb_threshold if (nb_threshold is not None and np.isfinite(nb_threshold)) else float(np.mean(y == 1))
+        return _standardized_net_benefit(y, p, pt)
 
     b = p >= t
     tp = np.sum(b & (y == 1))
@@ -683,13 +711,16 @@ def metric(y, p, t, kind):
     raise ValueError(kind)
 
 
-def _compute_slice_points_and_boots(df: pd.DataFrame, model: str, t: float, valid_counts: np.ndarray):
-    """Return `(points_dict, boot_arrays_dict)` for all 6 metrics on a single-horizon window slice."""
+def _compute_slice_points_and_boots(
+    df: pd.DataFrame, model: str, t: float, valid_counts: np.ndarray, nb_threshold: float | None = None
+):
+    """Return `(points_dict, boot_arrays_dict)` for all metrics on a single-horizon window slice."""
     y = df["y_true"].to_numpy()
     p = df[f"y_prob_{model}"].to_numpy()
     n_samples = len(y)
+    pt = float(np.clip(nb_threshold if (nb_threshold is not None and np.isfinite(nb_threshold)) else np.mean(y == 1), 1e-4, 1.0 - 1e-4))
     kinds = [k for k, _ in METRIC_MAPPING]
-    points = {k: float(metric(y, p, t, k)) for k in kinds}
+    points = {k: float(metric(y, p, t, k, nb_threshold=pt)) for k in kinds}
     if valid_counts.shape[0] == 0:
         return points, {k: np.empty(0, dtype=np.float64) for k in kinds}
 
@@ -705,23 +736,30 @@ def _compute_slice_points_and_boots(df: pd.DataFrame, model: str, t: float, vali
     boot_totals = np.maximum(1.0, np.sum(valid_counts, axis=1))
     ece_boot = np.sum(np.abs(valid_counts @ diff_mat), axis=1) / boot_totals
 
-    b = p >= t
-    tp_b = valid_counts @ (b & (y == 1)).astype(np.float64)
-    fp_b = valid_counts @ (b & (y == 0)).astype(np.float64)
-    tn_b = valid_counts @ (~b & (y == 0)).astype(np.float64)
-    fn_b = valid_counts @ (~b & (y == 1)).astype(np.float64)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        sens_boot = np.where(tp_b + fn_b > 0, tp_b / (tp_b + fn_b), 0.0)
-        prec_boot = np.where(tp_b + fp_b > 0, tp_b / (tp_b + fp_b), 0.0)
-        spec_boot = np.where(tn_b + fp_b > 0, tn_b / (tn_b + fp_b), 0.0)
+    # Vectorized Specificity at matched TARGET_RECALL (80% sensitivity) inside each bootstrap resample
+    order = np.argsort(-p, kind="mergesort")
+    y_ord = y[order].astype(np.float64)
+    c_ord = valid_counts[:, order]
+    tp_cum = np.cumsum(c_ord * y_ord[None, :], axis=1)
+    fp_cum = np.cumsum(c_ord * (1.0 - y_ord[None, :]), axis=1)
+    pos_tot = np.maximum(1e-12, tp_cum[:, -1:])
+    neg_tot = np.maximum(1e-12, fp_cum[:, -1])
+    hit_idx = np.argmax(tp_cum >= TARGET_RECALL * pos_tot, axis=1)
+    spec_at_sens_boot = np.clip(1.0 - fp_cum[np.arange(len(hit_idx)), hit_idx] / neg_tot, 0.0, 1.0)
+
+    # Vectorized Standardized Net Benefit at frozen clinical threshold `pt`
+    b_nb = p >= pt
+    tp_nb = valid_counts @ (b_nb & (y == 1)).astype(np.float64)
+    fp_nb = valid_counts @ (b_nb & (y == 0)).astype(np.float64)
+    pos_nb = np.maximum(1e-12, valid_counts @ (y == 1).astype(np.float64))
+    nb_boot = (tp_nb - fp_nb * (pt / (1.0 - pt))) / pos_nb
 
     return points, {
         "ROC-AUC": roc_boot,
         "PR-AUC": ap_boot,
         "ECE": ece_boot,
-        "Sensitivity": sens_boot,
-        "Precision": prec_boot,
-        "Specificity": spec_boot,
+        "Spec@80%Sens": spec_at_sens_boot,
+        "Net Benefit": nb_boot,
     }
 
 
@@ -772,11 +810,12 @@ def build_report_layout_and_mapping():
             (f"  PR-AUC winner ({disp})", "  Statistical winner (PR-AUC)"),
             (f"  Threshold-free PR-AUC p-value ({disp})", f"  PR-AUC cluster-bootstrap p-value ({PROPOSED_DISP} vs {disp})"),
             (f"  Threshold-free PR-AUC q-value ({disp})", f"  PR-AUC cluster-bootstrap FDR q-value ({PROPOSED_DISP} vs {disp})"),
-            (f"  McNemar winner ({disp})", "  Statistical winner (McNemar)"),
-            (f"  McNemar p-value ({disp})", "  Clustered McNemar p-value"),
-            (f"  McNemar q-value ({disp})", "  Clustered McNemar FDR q-value"),
-            (f"  Discordant pairs ({PROPOSED_DISP} correct) ({disp})", f"  Discordant pairs ({PROPOSED_DISP} correct)"),
-            (f"  Discordant pairs ({disp} correct) ({disp})", f"  Discordant pairs ({disp} correct)"),
+            (f"  Spec@80%Sens winner ({disp})", "  Statistical winner (Spec@80%Sens)"),
+            (f"  Spec@80%Sens p-value ({disp})", f"  Spec@80%Sens paired p-value ({PROPOSED_DISP} vs {disp})"),
+            (f"  Spec@80%Sens q-value ({disp})", f"  Spec@80%Sens FDR q-value ({PROPOSED_DISP} vs {disp})"),
+            (f"  Net Benefit winner ({disp})", "  Statistical winner (Net Benefit)"),
+            (f"  Net Benefit p-value ({disp})", f"  Net Benefit (ΔNB) paired p-value ({PROPOSED_DISP} vs {disp})"),
+            (f"  Net Benefit q-value ({disp})", f"  Net Benefit (ΔNB) FDR q-value ({PROPOSED_DISP} vs {disp})"),
         ]
         for internal_key, clean_name in sub_metrics:
             metric_sort_order.append(internal_key)
@@ -796,11 +835,12 @@ def build_report_layout_and_mapping():
 
 def fdr_and_reports(results, outdir, split, hs):
     """Apply Benjamini-Hochberg FDR separately within each statistical test family
-    (`PR-AUC`, `McNemar`) and export detailed + main summary CSV reports.
+    (`PR-AUC`, `Spec@80%Sens`, `Net Benefit`) and export detailed + main summary CSV reports.
     """
     test_fields = (
         ("PR-AUC", "  Threshold-free PR-AUC p-value ({disp})"),
-        ("McNemar", "  McNemar p-value ({disp})"),
+        ("Spec@80%Sens", "  Spec@80%Sens p-value ({disp})"),
+        ("Net Benefit", "  Net Benefit p-value ({disp})"),
     )
     q_map = {}
     for test_key, field_tmpl in test_fields:
@@ -845,14 +885,16 @@ def fdr_and_reports(results, outdir, split, hs):
                 main_win_record[f"  {disp}_{head_lbl}"] = record.get(f"  {head_lbl} ({disp})", "")
 
         main_win_record["PR-AUC bootstrap statistical winner and p-value"] = ""
-        main_win_record["McNemar statistical winner and p-value"] = ""
+        main_win_record["Spec@80%Sens statistical winner and p-value"] = ""
+        main_win_record["Net Benefit (ΔNB) statistical winner and p-value"] = ""
 
         for m in CONTENDER_MODELS:
             disp = MODEL_DISPLAY_MAP[m]
 
             for test_key, w_field, q_field in (
                 ("PR-AUC", f"  PR-AUC winner ({disp})", f"  Threshold-free PR-AUC q-value ({disp})"),
-                ("McNemar", f"  McNemar winner ({disp})", f"  McNemar q-value ({disp})"),
+                ("Spec@80%Sens", f"  Spec@80%Sens winner ({disp})", f"  Spec@80%Sens q-value ({disp})"),
+                ("Net Benefit", f"  Net Benefit winner ({disp})", f"  Net Benefit q-value ({disp})"),
             ):
                 q_val = q_map.get((window_name, disp, test_key), np.nan)
                 raw_winner = record.get(w_field, "Tie")
@@ -878,7 +920,8 @@ def fdr_and_reports(results, outdir, split, hs):
             main_rows_order.append(f"  {MODEL_DISPLAY_MAP[model]}_{head_lbl}")
     for hdr, tkey in (
         ("PR-AUC bootstrap statistical winner and p-value", "PR-AUC"),
-        ("McNemar statistical winner and p-value", "McNemar"),
+        ("Spec@80%Sens statistical winner and p-value", "Spec@80%Sens"),
+        ("Net Benefit (ΔNB) statistical winner and p-value", "Net Benefit"),
     ):
         main_rows_order.append(hdr)
         for m in CONTENDER_MODELS:
@@ -899,7 +942,7 @@ def fdr_and_reports(results, outdir, split, hs):
                     "winner": results[window_name].get(f"  {tkey} winner ({disp})", "Tie"),
                     "q_value": q_map.get((window_name, disp, tkey)),
                 }
-                for tkey in ("PR-AUC", "McNemar")
+                for tkey in ("PR-AUC", "Spec@80%Sens", "Net Benefit")
             }
 
     return df_main, df_detailed, winners
@@ -1082,7 +1125,9 @@ def process(task, split, horizon, outdir):
                         y_hs = sub_hs["y_true"].to_numpy(dtype=np.float64)
                         p_hs = sub_hs[f"y_prob_{m}"].to_numpy(dtype=np.float64)
                         t_hs = ts_hs[m]
-                        per_h_m.append({k: float(metric(y_hs, p_hs, t_hs, k)) for k in kinds})
+                        val_win_h = _filter_clinical_window(s_data[h][0][PROPOSED_MODEL], lo, hi, task=task)
+                        nb_pt = float(np.mean(val_win_h["y_true"] == 1)) if not val_win_h.empty else float(np.mean(y_hs == 1))
+                        per_h_m.append({k: float(metric(y_hs, p_hs, t_hs, k, nb_threshold=nb_pt)) for k in kinds})
                     for k in kinds:
                         seed_vals[m][k].append(float(np.mean([d[k] for d in per_h_m])))
 
@@ -1098,7 +1143,7 @@ def process(task, split, horizon, outdir):
                         pe = float(np.mean(arr))
                         se = float(np.std(arr, ddof=1) / np.sqrt(arr.size))
                         t_crit = float(scipy_stats.t.ppf(0.975, df=arr.size - 1))
-                        low = max(0.0, pe - t_crit * se)
+                        low = (pe - t_crit * se) if k == "Net Benefit" else max(0.0, pe - t_crit * se)
                         high = min(1.0, pe + t_crit * se)
                         model_points[m][k] = pe
                         model_ci[m][k] = (low, high)
@@ -1140,7 +1185,9 @@ def process(task, split, horizon, outdir):
                 pts_per_h = []
                 boots_per_h = []
                 for h, (sub_h, ts_h) in h_slices.items():
-                    pts_h, b_h = _compute_slice_points_and_boots(sub_h, m, ts_h[m], counts_by_h[h][joint_valid_mask])
+                    val_win_h = _filter_clinical_window(h_data[h][0][PROPOSED_MODEL], lo, hi, task=task)
+                    nb_pt = float(np.mean(val_win_h["y_true"] == 1)) if not val_win_h.empty else float(np.mean(sub_h["y_true"] == 1))
+                    pts_h, b_h = _compute_slice_points_and_boots(sub_h, m, ts_h[m], counts_by_h[h][joint_valid_mask], nb_threshold=nb_pt)
                     pts_per_h.append(pts_h)
                     boots_per_h.append(b_h)
                 model_points[m] = {k: float(np.mean([p[k] for p in pts_per_h])) for k in kinds}
@@ -1166,42 +1213,36 @@ def process(task, split, horizon, outdir):
 
         for m in CONTENDER_MODELS:
             disp = MODEL_DISPLAY_MAP[m]
-            # 1) Threshold-free PR-AUC test (paired t-test across seeds in multi-seed mode, else cluster bootstrap)
-            if use_multi_seed:
-                from scipy import stats as scipy_stats
-                v_prop = model_boots[PROPOSED_MODEL]["PR-AUC"]
-                v_cont = model_boots[m]["PR-AUC"]
-                if v_prop.size >= 2 and v_prop.size == v_cont.size:
-                    if np.allclose(v_prop, v_cont):
-                        p_pr = 1.0
-                    else:
-                        p_pr = float(scipy_stats.ttest_rel(v_prop, v_cont).pvalue)
-                else:
-                    p_pr = np.nan
-            else:
-                p_pr = _two_sided_paired_boot_pvalue(model_boots[PROPOSED_MODEL]["PR-AUC"], model_boots[m]["PR-AUC"])
-            tf_pr, b_pr = model_points[PROPOSED_MODEL]["PR-AUC"], model_points[m]["PR-AUC"]
-            pr_winner = "NaN" if pd.isna(p_pr) else ("Tie" if (p_pr >= 0.05 or tf_pr == b_pr) else (PROPOSED_DISP if tf_pr > b_pr else disp))
 
-            # 2) Threshold-based Clustered McNemar test (evaluated at per-horizon 80%-recall thresholds on canonical/best seed)
-            tfc = sub[f"y_pred_{PROPOSED_MODEL}"].to_numpy() == y_stack
-            bc = sub[f"y_pred_{m}"].to_numpy() == y_stack
-            n10 = int(np.sum(tfc & ~bc))
-            n01 = int(np.sum(~tfc & bc))
-            try:
-                p_m = float(clustered_mcnemar_pvalue(tfc, bc, patient_ids=pids_stack))
-                mcn_winner = "Tie" if (p_m >= 0.05 or n10 == n01) else (PROPOSED_DISP if n10 > n01 else disp)
-            except Exception:
-                p_m = np.nan
-                mcn_winner = "NaN"
+            def _paired_test(metric_key: str) -> tuple[float, str]:
+                if use_multi_seed:
+                    from scipy import stats as scipy_stats
+                    v_prop = model_boots[PROPOSED_MODEL][metric_key]
+                    v_cont = model_boots[m][metric_key]
+                    if v_prop.size >= 2 and v_prop.size == v_cont.size:
+                        p_val = 1.0 if np.allclose(v_prop, v_cont) else float(scipy_stats.ttest_rel(v_prop, v_cont).pvalue)
+                    else:
+                        p_val = np.nan
+                else:
+                    p_val = _two_sided_paired_boot_pvalue(model_boots[PROPOSED_MODEL][metric_key], model_boots[m][metric_key])
+                tf_v, b_v = model_points[PROPOSED_MODEL][metric_key], model_points[m][metric_key]
+                win = "NaN" if pd.isna(p_val) else ("Tie" if (p_val >= 0.05 or tf_v == b_v) else (PROPOSED_DISP if tf_v > b_v else disp))
+                return p_val, win
+
+            # 1) Threshold-free PR-AUC test
+            p_pr, pr_winner = _paired_test("PR-AUC")
+            # 2) Binary operating-point test: Specificity at matched 80% Sensitivity (ΔSpec | Sens=0.80)
+            p_sp, sp_winner = _paired_test("Spec@80%Sens")
+            # 3) Clinical utility operating-point test: Standardized Net Benefit (ΔNB at p_t = val prevalence)
+            p_nb, nb_winner = _paired_test("Net Benefit")
 
             rec[f"{PROPOSED_DISP} vs {disp}"] = ""
             rec[f"  Threshold-free PR-AUC p-value ({disp})"] = f"{p_pr:.3e}" if not pd.isna(p_pr) else "NaN"
             rec[f"  PR-AUC winner ({disp})"] = pr_winner
-            rec[f"  Discordant pairs ({PROPOSED_DISP} correct) ({disp})"] = n10
-            rec[f"  Discordant pairs ({disp} correct) ({disp})"] = n01
-            rec[f"  McNemar p-value ({disp})"] = f"{p_m:.3e}" if not pd.isna(p_m) else "NaN"
-            rec[f"  McNemar winner ({disp})"] = mcn_winner
+            rec[f"  Spec@80%Sens p-value ({disp})"] = f"{p_sp:.3e}" if not pd.isna(p_sp) else "NaN"
+            rec[f"  Spec@80%Sens winner ({disp})"] = sp_winner
+            rec[f"  Net Benefit p-value ({disp})"] = f"{p_nb:.3e}" if not pd.isna(p_nb) else "NaN"
+            rec[f"  Net Benefit winner ({disp})"] = nb_winner
 
         for metric_prefix, arrow in METRIC_MAPPING:
             head_lbl = f"{metric_prefix} ({arrow})"
@@ -1254,7 +1295,7 @@ def process(task, split, horizon, outdir):
     for w_name in CLINICAL_WINDOWS:
         for m in CONTENDER_MODELS:
             disp = MODEL_DISPLAY_MAP[m]
-            for tkey in ("PR-AUC", "McNemar"):
+            for tkey in ("PR-AUC", "Spec@80%Sens", "Net Benefit"):
                 payload[f"{w_name}_{disp}_{tkey}_winner"] = winners.get(w_name, {}).get(disp, {}).get(tkey, {}).get("winner", "Tie")
 
     payload["__schema_version__"] = np.array(CACHE_SCHEMA_VERSION)
@@ -1284,8 +1325,8 @@ def _nice_pr_axis(max_val: float) -> tuple[tuple[float, float], np.ndarray]:
 
 
 def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
-    """Render grouped bar charts (rows 1-4) + statistical test matrix rows (PR-AUC & McNemar)."""
-    metrics_to_plot = [("ROC-AUC", "↑"), ("PR-AUC", "↑"), ("Sensitivity", "↑"), ("Specificity", "↑")]
+    """Render grouped bar charts (rows 1-3: ROC-AUC, PR-AUC, Spec@80%Sens) + 3 test matrix rows (PR-AUC, Spec@80%, ΔNB)."""
+    metrics_to_plot = [("ROC-AUC", "↑"), ("PR-AUC", "↑"), ("Spec@80%Sens", "↑")]
 
     csv_summary_by_split = csv_summaries_in_memory or {}
     npz_data_by_split = {}
@@ -1305,8 +1346,8 @@ def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
     n_windows = len(CLINICAL_WINDOWS)
     n_splits = len(active_splits)
     n_metrics = len(metrics_to_plot)
-    total_rows = n_metrics + 2
-    row_height_ratios = [1.0, 1.0, 1.0, 1.0, 0.8, 0.8]
+    total_rows = n_metrics + 3
+    row_height_ratios = [1.0, 1.0, 1.0, 0.78, 0.78, 0.78]
 
     window_keys = list(CLINICAL_WINDOWS.keys())
 
@@ -1323,14 +1364,12 @@ def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
     metric_ylim_map = {
         "ROC-AUC": (roc_floor, 0.9),
         "PR-AUC": (0.0, 0.4),
-        "Sensitivity": (0.0, 1.02),
-        "Specificity": (0.0, 1.02),
+        "Spec@80%Sens": (0.0, 1.02),
     }
     metric_yticks_map = {
         "ROC-AUC": np.round(np.arange(roc_floor, 0.95, 0.1), 2),
         "PR-AUC": np.round(np.arange(0.0, 0.45, 0.1), 2),
-        "Sensitivity": np.arange(0.0, 1.1, 0.2),
-        "Specificity": np.arange(0.0, 1.1, 0.2),
+        "Spec@80%Sens": np.arange(0.0, 1.1, 0.2),
     }
 
     fig, axes = plt.subplots(
@@ -1426,7 +1465,11 @@ def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
                 ax.tick_params(axis="y", left=False, labelleft=False, which="both")
                 ax.tick_params(axis="x", length=6, width=1.0)
 
-    test_rows_info = [("PR-AUC test", "PR-AUC"), ("McNemar test", "McNemar")]
+    test_rows_info = [
+        ("PR-AUC test", "PR-AUC"),
+        ("Spec@80% test", "Spec@80%Sens"),
+        ("Net Benefit test", "Net Benefit"),
+    ]
     sub_baselines = [MODEL_DISPLAY_MAP[m] for m in CONTENDER_MODELS]
     y_positions = [0.0] if len(sub_baselines) <= 1 else list(np.linspace(0.65, -0.65, len(sub_baselines)))
 
