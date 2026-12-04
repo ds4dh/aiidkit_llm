@@ -542,7 +542,7 @@ def objective_finetune(trial: optuna.Trial) -> float:
         # Note: portable_overrides sets `finetune_run_id` (NOT `run_id`) so `train_classification.py`
         # always loads pretraining from canonical `<run_id>_<val_tag>/pretraining` across all splits!
         use_num_emb = VAL_TAG.startswith("raw")
-        loss_name = "ce"
+        loss_name = str(CLI_CFG.get("finetuner", {}).get("loss_name", "task_balanced_ce"))
         es_mean = CLI_CFG.get("early_stopping_mean", "random_effects")
         portable_overrides = {
             "finetune_run_id": cli_args.export_run_id,
