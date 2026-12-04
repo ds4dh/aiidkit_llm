@@ -1419,6 +1419,13 @@ def render_bars(task, horizon, outdir, hs, csv_summaries_in_memory=None):
                                 y=prev, xmin=w_i - 0.42, xmax=w_i + 0.42,
                                 colors="black", linestyles="--", linewidth=1.8, zorder=3,
                             )
+            elif metric_prefix == "Spec@80%Sens":
+                rand_spec = 1.0 - TARGET_RECALL
+                for w_i, _ in enumerate(window_keys):
+                    ax.hlines(
+                        y=rand_spec, xmin=w_i - 0.42, xmax=w_i + 0.42,
+                        colors="black", linestyles="--", linewidth=1.8, zorder=3,
+                    )
 
             for m_model_idx, m in enumerate(MODEL_PLOT_ORDER):
                 c_hex = COLORS[m]
