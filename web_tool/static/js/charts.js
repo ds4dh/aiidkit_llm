@@ -1386,29 +1386,35 @@ window.AIIDKIT_CHARTS = (() => {
       });
     }
 
-    // Fixed X-Scale across the patient's FULL timeline so scrubbing the slider never rescales X!
-    const maxDay = Math.max(sortedDays[sortedDays.length - 1] ?? 0, 0);
-    const daySpan = Math.max(30, maxDay - startDay);
-    const containerW = container.clientWidth || 550;
+    // Fixed logarithmic X-Scale across the patient's FULL timeline (fits 100% of container without horizontal scroll!)
+    const maxDay = Math.max(sortedDays[sortedDays.length - 1] ?? 0, 30);
+    const containerW = Math.max(container.clientWidth || 550, 360);
     const containerH = 340;
-    const pxPerDay = 8;
-    const calculatedW = Math.max(containerW, Math.round(daySpan * pxPerDay + 120));
+    const calculatedW = containerW;
 
-    const m = { top: 56, right: 60, bottom: 48, left: 24 };
+    const m = { top: 56, right: 24, bottom: 48, left: 32 };
     const iW = calculatedW - m.left - m.right;
     const iH = containerH - m.top - m.bottom;
 
     const svg = d3.select(container)
       .append('svg')
-      .attr('width', calculatedW)
+      .attr('viewBox', `0 0 ${calculatedW} ${containerH}`)
+      .attr('width', '100%')
       .attr('height', containerH);
 
     const g = svg.append('g').attr('transform', `translate(${m.left},${m.top})`);
 
-    // Range starts at 14px so Baseline dot sits clear of the Y-axis sticky white gutter bar
-    const xScale = d3.scaleLinear()
-      .domain([startDay, maxDay])
-      .range([14, iW]);
+    // Shifted-log X transform: generous spacing for early post-transplant days (0..30d),
+    // smoothly compressing later months/years so the full course fits in one view.
+    const _logDay = (d) => {
+      if (d <= startDay) return -0.35;
+      if (d < 0) return -0.35 * (d / startDay);
+      return Math.log1p(d / 7.0);
+    };
+    const _linX = d3.scaleLinear()
+      .domain([_logDay(startDay), _logDay(maxDay)])
+      .range([14, iW - 8]);
+    const xScale = (d) => _linX(_logDay(d));
 
     const yScale = d3.scaleLinear()
       .domain([0, 100])
@@ -1430,23 +1436,23 @@ window.AIIDKIT_CHARTS = (() => {
         .attr('stroke-width', tickVal === 50 ? 1.5 : 1);
     });
 
-    // Sticky Y-Axis Group (follows horizontal scroll right at the left border frame)
+    // Y-Axis Group
     const yAxisG = svg.append('g')
       .attr('class', 'y-axis-group')
       .attr('transform', `translate(${m.left},${m.top})`);
 
     const bgGutterFill = isLight ? '#F8FAFC' : '#12151B';
     yAxisG.append('rect')
-      .attr('x', -m.left - 60)
+      .attr('x', -m.left)
       .attr('y', -m.top)
-      .attr('width', m.left + 68)
+      .attr('width', m.left + 4)
       .attr('height', containerH)
       .attr('fill', bgGutterFill);
 
     yTicks.forEach(tickVal => {
       const yPos = yScale(tickVal);
       yAxisG.append('text')
-        .attr('x', -4).attr('y', yPos)
+        .attr('x', -6).attr('y', yPos)
         .attr('dominant-baseline', 'central')
         .attr('text-anchor', 'end')
         .attr('fill', textColor)
@@ -1455,15 +1461,9 @@ window.AIIDKIT_CHARTS = (() => {
         .text(`${tickVal}`);
     });
 
-    // Attach horizontal scroll listener to keep y-axis pinned to left frame
     const wrapper = document.getElementById('timeline-graph-wrapper');
-    if (wrapper && !wrapper.dataset.hasScrollListener) {
-      wrapper.dataset.hasScrollListener = 'true';
-      wrapper.addEventListener('scroll', () => {
-        const sl = wrapper.scrollLeft;
-        d3.select(container).select('.y-axis-group')
-          .attr('transform', `translate(${m.left + sl}, ${m.top})`);
-      });
+    if (wrapper) {
+      wrapper.scrollLeft = 0;
     }
 
     // 50 Risk Threshold Line (Dashed reference line)
@@ -1475,22 +1475,20 @@ window.AIIDKIT_CHARTS = (() => {
       .attr('stroke-width', 1);
 
     // ----------------------------------------------------------------
-    // Vertical Faint Grid Lines & Regular 7-Day X Axis Ticks
+    // Vertical Faint Grid Lines & Log-Spaced Clinical X-Axis Ticks
     // ----------------------------------------------------------------
     const gGridVertical = g.append('g').attr('class', 'timeline-grid-vertical');
 
-    const weeklyTicks = [startDay]; // Always include Baseline
-    for (let day = 0; day <= maxDay + 7; day += 7) {
-      if (day >= startDay) {
-        weeklyTicks.push(day);
-      }
+    const candidateTicks = [startDay, 0, 7, 14, 30, 60, 90, 180, 240, 365, 730, 1080, 1800, 3600]
+      .filter(d => d <= maxDay);
+    if (candidateTicks[candidateTicks.length - 1] !== maxDay) {
+      candidateTicks.push(maxDay);
     }
 
     let lastTickX = -999;
-    weeklyTicks.forEach(tickDay => {
+    candidateTicks.forEach(tickDay => {
       const xPos = xScale(tickDay);
       if (xPos >= 0 && xPos <= iW) {
-        // Draw faint vertical grid line spanning full plot height from y=0 to y=iH
         gGridVertical.append('line')
           .attr('x1', xPos).attr('x2', xPos)
           .attr('y1', 0).attr('y2', iH)
@@ -1499,7 +1497,7 @@ window.AIIDKIT_CHARTS = (() => {
           .attr('stroke-dasharray', '2,2')
           .attr('opacity', 0.6);
 
-        if (xPos - lastTickX >= 32 || tickDay === startDay || tickDay === 0) {
+        if (xPos - lastTickX >= 36 || tickDay === startDay) {
           lastTickX = xPos;
           g.append('line')
             .attr('x1', xPos).attr('x2', xPos)
@@ -1510,13 +1508,15 @@ window.AIIDKIT_CHARTS = (() => {
             .attr('x', xPos).attr('y', iH + 18)
             .attr('text-anchor', 'middle')
             .attr('fill', textColor)
-            .attr('font-size', '0.66rem')
+            .attr('font-size', '0.64rem')
             .attr('font-weight', '600');
 
           if (tickDay === startDay) {
-            textG.text('Baseline');
+            textG.text('Base');
+          } else if (tickDay === 0) {
+            textG.text('0d');
           } else {
-            textG.text(`Day ${tickDay > 0 ? '+' : ''}${tickDay}`);
+            textG.text(`${tickDay}d`);
           }
         }
       }
