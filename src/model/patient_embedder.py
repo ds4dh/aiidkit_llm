@@ -21,6 +21,74 @@ from transformers.data.data_collator import DataCollatorMixin
 from src.model.model_utils import TimeEmbedding, NumericalValueEmbedding
 
 
+class ExpDecayAttentionPool(nn.Module):
+    """Multi-scale learnable exponential time-decay attention pooling over token hidden states.
+
+    Combines `K` learnable hazard decay rates `lambda_k = softplus(raw_decay_k) > 0`
+    (initialized to clinically grounded half-lives `[7, 30, 90, 365]` days) with a
+    zero-initialized content-salience scorer `s_k(h_t)` and a zero-initialized residual
+    output projection so step-0 fine-tuning starts at exact baseline parity.
+    """
+
+    def __init__(self, hidden_size: int, half_lives: list[float] | None = None):
+        super().__init__()
+        hl = [float(h) for h in (half_lives or [7.0, 30.0, 90.0, 365.0])]
+        self.num_scales = len(hl)
+        # Inverse softplus of ln(2) / half_life so softplus(raw_decay) == ln(2) / half_life at init
+        init_rates = [math.log(2.0) / max(h, 1e-3) for h in hl]
+        init_raw = [math.log(math.expm1(max(r, 1e-6))) for r in init_rates]
+        self.raw_decay = nn.Parameter(torch.tensor(init_raw, dtype=torch.float32))
+        self.salience = nn.Linear(hidden_size, self.num_scales)
+        nn.init.zeros_(self.salience.weight)
+        nn.init.zeros_(self.salience.bias)
+        in_dim = self.num_scales * hidden_size
+        self.out_norm = nn.LayerNorm(in_dim)
+        self.out_proj = nn.Linear(in_dim, hidden_size)
+        nn.init.zeros_(self.out_proj.weight)
+        nn.init.zeros_(self.out_proj.bias)
+
+    def forward(self, last_hidden: torch.Tensor, rel_days: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
+        orig_dtype = last_hidden.dtype
+        h_f = last_hidden.float()
+        rel_f = rel_days.to(device=last_hidden.device, dtype=torch.float32).clamp(min=0.0)
+        decay_rates = torch.nn.functional.softplus(self.raw_decay.float()).view(1, 1, self.num_scales)
+        sal = self.salience(last_hidden.to(dtype=self.salience.weight.dtype)).float()
+        scores = sal - decay_rates * rel_f.unsqueeze(-1)
+        scores = scores.masked_fill(~valid_mask.unsqueeze(-1), -1e4)
+        weights = torch.softmax(scores, dim=1)
+        pooled_k = torch.einsum("blk,bld->bkd", weights, h_f).reshape(h_f.size(0), self.num_scales * h_f.size(-1))
+        out_dtype = self.out_norm.weight.dtype
+        return self.out_proj(self.out_norm(pooled_k.to(dtype=out_dtype))).to(dtype=orig_dtype)
+
+
+class FupPhaseFiLM(nn.Module):
+    """Explicit landmark-FUP phase FiLM modulation `(1 + gamma) * pooled + beta` before the head.
+
+    Encodes `log1p(clamp(landmark_fup, min=0)) * 10.0` via sinusoidal `TimeEmbedding(64)` and
+    a zero-initialized 2-layer MLP so step-0 fine-tuning is an exact identity transform.
+    """
+
+    def __init__(self, hidden_size: int, time_dim: int = 64):
+        super().__init__()
+        self.time_emb = TimeEmbedding(time_dim)
+        self.mlp = nn.Sequential(
+            nn.Linear(time_dim, time_dim),
+            nn.SiLU(),
+            nn.Linear(time_dim, 2 * hidden_size),
+        )
+        nn.init.zeros_(self.mlp[-1].weight)
+        nn.init.zeros_(self.mlp[-1].bias)
+
+    def forward(self, pooled: torch.Tensor, landmark_fup: torch.Tensor) -> torch.Tensor:
+        orig_dtype = pooled.dtype
+        fup_scaled = torch.log1p(landmark_fup.to(device=pooled.device, dtype=torch.float32).clamp(min=0.0)) * 10.0
+        t_feat = self.time_emb(fup_scaled.view(-1, 1)).squeeze(1)
+        mlp_dtype = self.mlp[0].weight.dtype
+        gb = self.mlp(t_feat.to(dtype=mlp_dtype))
+        gamma, beta = gb.chunk(2, dim=-1)
+        return (pooled * (1.0 + gamma.to(dtype=orig_dtype)) + beta.to(dtype=orig_dtype))
+
+
 class PatientEmbeddingModelFactory:
     """
     Factory to handle the lifecycle of a patient embedding model:
@@ -394,6 +462,28 @@ class PatientEmbeddingModelFactory:
                 rec_out_proj,
             ).to(dtype=model.dtype, device=model.device)
 
+        use_exp_decay = bool(
+            getattr(custom_embed, "use_exp_decay_pooling", False)
+            or (config_dict or {}).get("use_exp_decay_pooling", False)
+        )
+        if task == "classification" and use_exp_decay:
+            hl = (
+                getattr(custom_embed, "exp_decay_half_lives", None)
+                or (config_dict or {}).get("exp_decay_half_lives", None)
+            )
+            model.exp_decay_pool = ExpDecayAttentionPool(hidden_size, half_lives=hl).to(
+                dtype=model.dtype, device=model.device
+            )
+
+        use_fup_film = bool(
+            getattr(custom_embed, "use_fup_phase_film", False)
+            or (config_dict or {}).get("use_fup_phase_film", False)
+        )
+        if task == "classification" and use_fup_film:
+            model.fup_phase_film = FupPhaseFiLM(hidden_size).to(
+                dtype=model.dtype, device=model.device
+            )
+
         if task == "classification" and getattr(custom_embed, "landmark_encoder", None) is not None:
             # Direct semi-static landmark summary residual fusion (zero-init for smooth fine-tuning)
             cls_drop_lm = float(
@@ -681,6 +771,13 @@ class PatientEmbeddingModelFactory:
                         rec_cat = torch.cat(win_chunks, dim=-1)
                         rec_dtype = self.recency_cls_fusion[0].weight.dtype
                         pooled = pooled + self.recency_cls_fusion(rec_cat.to(dtype=rec_dtype)).to(dtype=pooled.dtype)
+                    if rel_days is not None and hasattr(self, "exp_decay_pool"):
+                        base_valid = (
+                            attn_mask.to(device=last_hidden.device).bool()
+                            if attn_mask is not None
+                            else torch.ones(last_hidden.shape[:2], device=last_hidden.device, dtype=torch.bool)
+                        )
+                        pooled = pooled + self.exp_decay_pool(last_hidden, rel_days, base_valid).to(dtype=pooled.dtype)
                     if static_ctx is not None and hasattr(self, "static_cls_fusion"):
                         fusion_dtype = self.static_cls_fusion[0].weight.dtype
                         pooled = pooled + self.static_cls_fusion(static_ctx.to(dtype=fusion_dtype)).to(dtype=pooled.dtype)
@@ -691,6 +788,9 @@ class PatientEmbeddingModelFactory:
                         if lm_gate is not None:
                             lm_res = lm_res * lm_gate.to(dtype=pooled.dtype)
                         pooled = pooled + lm_res
+                    lm_fup_1d = getattr(self.patient_embedder, "_last_landmark_fup", None)
+                    if lm_fup_1d is not None and hasattr(self, "fup_phase_film"):
+                        pooled = self.fup_phase_film(pooled, lm_fup_1d)
                     pooled_head = self.head(pooled.to(dtype=last_hidden.dtype))
                     logits = self.classifier(self.drop(pooled_head).to(dtype=self.classifier.weight.dtype))
                     outputs = SequenceClassifierOutput(
@@ -961,6 +1061,9 @@ class PatientEmbeddingLayer(nn.Module):
         use_static_conditioning: bool = False,
         use_relative_time: bool = False,
         recency_pool_windows: list[int] | None = None,
+        use_exp_decay_pooling: bool = False,
+        exp_decay_half_lives: list[float] | None = None,
+        use_fup_phase_film: bool = False,
         landmark_summary_group_dims: list[int] | None = None,
         landmark_bottleneck_dim: int | None = None,
         landmark_dropout: float | None = None,
@@ -979,6 +1082,9 @@ class PatientEmbeddingLayer(nn.Module):
         self.use_static_conditioning = bool(use_static_conditioning)
         self.use_relative_time = bool(use_relative_time)
         self.recency_pool_windows = [int(w) for w in recency_pool_windows] if recency_pool_windows else []
+        self.use_exp_decay_pooling = bool(use_exp_decay_pooling)
+        self.exp_decay_half_lives = [float(h) for h in exp_decay_half_lives] if exp_decay_half_lives else None
+        self.use_fup_phase_film = bool(use_fup_phase_film)
         self.landmark_summary_group_dims = [int(d) for d in landmark_summary_group_dims] if landmark_summary_group_dims else None
         self.landmark_bottleneck_dim = int(landmark_bottleneck_dim) if landmark_bottleneck_dim is not None else None
         self.landmark_dropout = float(landmark_dropout) if landmark_dropout is not None else max(0.1, float(dropout_prob))
