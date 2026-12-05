@@ -57,6 +57,7 @@ from bundle_io import (
     BIN_LABELS,
     compute_bin_bounds,
     detect_checkpoint_features,
+    detect_exp_decay_pooling,
     detect_static_conditioning,
     pool_model_embeddings,
     preprocess_events_batch,
@@ -394,9 +395,13 @@ def _export_single_domain_on_device(
     use_num_emb = bool(clean_run_meta.get("use_numerical_embedding", True))
     use_static_cond = detect_static_conditioning(clean_run_meta)
     use_rel_time, rec_windows = detect_checkpoint_features(ckpt_dir, clean_run_meta)
+    use_exp_decay, exp_half_lives = detect_exp_decay_pooling(ckpt_dir, clean_run_meta)
     clean_run_meta["use_static_conditioning"] = use_static_cond
     clean_run_meta["use_relative_time"] = use_rel_time
     clean_run_meta["recency_pool_windows"] = rec_windows
+    clean_run_meta["use_exp_decay_pooling"] = use_exp_decay
+    if exp_half_lives:
+        clean_run_meta["exp_decay_half_lives"] = exp_half_lives
     model_args = {"num_labels": num_labels, "problem_type": problem_type}
     if device == "cpu":
         model_args["dtype"] = "float32"
@@ -412,6 +417,8 @@ def _export_single_domain_on_device(
             "use_static_conditioning": use_static_cond,
             "use_relative_time": use_rel_time,
             "recency_pool_windows": rec_windows,
+            "use_exp_decay_pooling": use_exp_decay,
+            "exp_decay_half_lives": exp_half_lives,
         },
         model_args=model_args,
         enforce_monotonicity=enforce_monotonicity,

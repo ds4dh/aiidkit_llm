@@ -259,4 +259,5 @@ model:
     use_numerical_embedding: true
     use_static_conditioning: true
     use_relative_time: true
-    recency_pool_windows: [90, 30]
+    recency_pool_windows: []
+    use_exp_decay_pooling: true

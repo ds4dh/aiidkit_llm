@@ -1543,6 +1543,11 @@ class ModelInterpreter:
                                 pooled = pooled + self.model.recency_cls_fusion(
                                     rec_cat.to(dtype=rec_dtype)
                                 ).to(dtype=pooled.dtype)
+                        if rel_days is not None and hasattr(self.model, "exp_decay_pool"):
+                            base_valid = attn_mask.to(device=last_hidden.device).bool()
+                            pooled = pooled + self.model.exp_decay_pool(
+                                last_hidden, rel_days, base_valid
+                            ).to(dtype=pooled.dtype)
                         static_ctx = getattr(pe, "_last_static_context", None)
                         if static_ctx is not None and hasattr(self.model, "static_cls_fusion"):
                             fusion_dtype = self.model.static_cls_fusion[0].weight.dtype

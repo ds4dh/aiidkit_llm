@@ -46,6 +46,7 @@ from bundle_io import (
     build_vocabulary_concept_bank,
     compute_bin_bounds,
     detect_checkpoint_features,
+    detect_exp_decay_pooling,
     detect_static_conditioning,
     pool_model_embeddings,
     estimate_imminence_from_calibrated_probs,
@@ -448,6 +449,7 @@ def _register_domain_spec(d_key: str, d_spec: dict, use_gpu: bool) -> dict:
     use_num_emb = bool(run_meta.get("use_numerical_embedding", True))
     use_static_cond = detect_static_conditioning(run_meta)
     use_rel_time, rec_windows = detect_checkpoint_features(model_dir, run_meta)
+    use_exp_decay, exp_half_lives = detect_exp_decay_pooling(model_dir, run_meta)
 
     task_cols_map: dict[str, list[int]] = {}
     task_horizons_map: dict[str, list[int]] = {}
@@ -476,6 +478,8 @@ def _register_domain_spec(d_key: str, d_spec: dict, use_gpu: bool) -> dict:
         "use_static_cond": use_static_cond,
         "use_relative_time": use_rel_time,
         "recency_pool_windows": rec_windows,
+        "use_exp_decay_pooling": use_exp_decay,
+        "exp_decay_half_lives": exp_half_lives,
         "tasks_meta": domain_tasks_meta,
         "horizons": raw_horizons,
         "default_horizon": default_h,
@@ -532,6 +536,8 @@ def _get_domain_model_and_collator(d_key: str) -> tuple:
             "use_static_conditioning": dom.get("use_static_cond", False),
             "use_relative_time": dom.get("use_relative_time", False),
             "recency_pool_windows": dom.get("recency_pool_windows", []),
+            "use_exp_decay_pooling": dom.get("use_exp_decay_pooling", False),
+            "exp_decay_half_lives": dom.get("exp_decay_half_lives"),
         },
         model_args=model_load_args,
         enforce_monotonicity=dom["enforce_monotonicity"],
@@ -781,7 +787,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v18_audit_parity",
+        "version": "v19_teav_exp_decay",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),

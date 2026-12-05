@@ -423,6 +423,10 @@ def main():
         emb_cfg_root["use_relative_time"] = bool(first_meta["use_relative_time"])
     if "recency_pool_windows" in first_meta:
         emb_cfg_root["recency_pool_windows"] = list(first_meta["recency_pool_windows"])
+    if "use_exp_decay_pooling" in first_meta:
+        emb_cfg_root["use_exp_decay_pooling"] = bool(first_meta["use_exp_decay_pooling"])
+    if "exp_decay_half_lives" in first_meta and first_meta["exp_decay_half_lives"]:
+        emb_cfg_root["exp_decay_half_lives"] = list(first_meta["exp_decay_half_lives"])
 
     print(
         f"\n>>> Loading dataset once for {len(union_fups)} FUPs and {len(union_label_keys)} label keys "

@@ -29,6 +29,8 @@ ALLOWED_RUN_METADATA_KEYS: tuple[str, ...] = (
     "use_static_conditioning",
     "use_relative_time",
     "recency_pool_windows",
+    "use_exp_decay_pooling",
+    "exp_decay_half_lives",
     "enforce_monotonicity",
     "architecture_type",
 )
@@ -83,6 +85,30 @@ def detect_checkpoint_features(
     return bool(use_rel_time), list(rec_windows or [])
 
 
+def detect_exp_decay_pooling(
+    ckpt_dir: Path | None,
+    run_meta: dict[str, Any] | None,
+) -> tuple[bool, list[float] | None]:
+    """Detect `(use_exp_decay_pooling, exp_decay_half_lives)` from `run_meta` or safetensors header."""
+    use_exp: bool | None = None
+    half_lives: list[float] | None = None
+    if isinstance(run_meta, dict):
+        if run_meta.get("use_exp_decay_pooling") is not None:
+            use_exp = bool(run_meta["use_exp_decay_pooling"])
+        if run_meta.get("exp_decay_half_lives"):
+            half_lives = [float(h) for h in run_meta["exp_decay_half_lives"]]
+    if use_exp is None and ckpt_dir is not None:
+        safe_path = Path(ckpt_dir) / "model.safetensors"
+        if safe_path.exists():
+            try:
+                from safetensors import safe_open
+                with safe_open(str(safe_path), framework="pt", device="cpu") as f:
+                    use_exp = "exp_decay_pool.raw_decay" in set(f.keys())
+            except Exception:
+                use_exp = False
+    return bool(use_exp), half_lives
+
+
 def pool_model_embeddings(model, outputs, attn_mask):
     """Exact pre-head pooled representation matching `PatientEmbeddingModelFactory._patch_model`."""
     import torch
@@ -121,6 +147,14 @@ def pool_model_embeddings(model, outputs, attn_mask):
             rec_cat = torch.cat(win_chunks, dim=-1)
             rec_dtype = model.recency_cls_fusion[0].weight.dtype
             pooled = pooled + model.recency_cls_fusion(rec_cat.to(dtype=rec_dtype)).to(dtype=pooled.dtype)
+
+    if rel_days is not None and hasattr(model, "exp_decay_pool"):
+        base_valid = (
+            attn_mask.to(device=last_hidden.device).bool()
+            if attn_mask is not None
+            else torch.ones(last_hidden.shape[:2], device=last_hidden.device, dtype=torch.bool)
+        )
+        pooled = pooled + model.exp_decay_pool(last_hidden, rel_days, base_valid).to(dtype=pooled.dtype)
 
     static_ctx = getattr(pe, "_last_static_context", None)
     if static_ctx is not None and hasattr(model, "static_cls_fusion"):
