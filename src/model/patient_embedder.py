@@ -30,31 +30,65 @@ class ExpDecayAttentionPool(nn.Module):
     output projection so step-0 fine-tuning starts at exact baseline parity.
     """
 
-    def __init__(self, hidden_size: int, half_lives: list[float] | None = None):
+    def __init__(
+        self,
+        hidden_size: int,
+        half_lives: list[float] | None = None,
+        tpx_half_lives: list[float] | None = None,
+        use_exp_rate: bool = False,
+        salience_bias: bool = True,
+    ):
         super().__init__()
-        hl = [float(h) for h in (half_lives or [7.0, 30.0, 90.0, 365.0])]
-        self.num_scales = len(hl)
-        # Inverse softplus of ln(2) / half_life so softplus(raw_decay) == ln(2) / half_life at init
-        init_rates = [math.log(2.0) / max(h, 1e-3) for h in hl]
-        init_raw = [math.log(math.expm1(max(r, 1e-6))) for r in init_rates]
+        rel_hl = [float(h) for h in (half_lives or [7.0, 30.0, 90.0, 365.0])]
+        tpx_hl = [float(h) for h in (tpx_half_lives or [])]
+        self.num_rel = len(rel_hl)
+        self.num_tpx = len(tpx_hl)
+        self.num_scales = self.num_rel + self.num_tpx
+        self.use_exp_rate = bool(use_exp_rate)
+
+        all_hl = rel_hl + tpx_hl
+        init_rates = [math.log(2.0) / max(h, 1e-3) for h in all_hl]
+        if self.use_exp_rate:
+            init_raw = [math.log(max(r, 1e-6)) for r in init_rates]
+        else:
+            # Inverse softplus of ln(2) / half_life so softplus(raw_decay) == ln(2) / half_life at init
+            init_raw = [math.log(math.expm1(max(r, 1e-6))) for r in init_rates]
         self.raw_decay = nn.Parameter(torch.tensor(init_raw, dtype=torch.float32))
-        self.salience = nn.Linear(hidden_size, self.num_scales)
+        self.salience = nn.Linear(hidden_size, self.num_scales, bias=bool(salience_bias))
         nn.init.zeros_(self.salience.weight)
-        nn.init.zeros_(self.salience.bias)
+        if self.salience.bias is not None:
+            nn.init.zeros_(self.salience.bias)
         in_dim = self.num_scales * hidden_size
         self.out_norm = nn.LayerNorm(in_dim)
         self.out_proj = nn.Linear(in_dim, hidden_size)
         nn.init.zeros_(self.out_proj.weight)
         nn.init.zeros_(self.out_proj.bias)
 
-    def forward(self, last_hidden: torch.Tensor, rel_days: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        last_hidden: torch.Tensor,
+        rel_days: torch.Tensor,
+        valid_mask: torch.Tensor,
+        times: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         orig_dtype = last_hidden.dtype
         h_f = last_hidden.float()
         rel_f = rel_days.to(device=last_hidden.device, dtype=torch.float32).clamp(min=0.0)
-        decay_rates = torch.nn.functional.softplus(self.raw_decay.float()).view(1, 1, self.num_scales)
+        if self.use_exp_rate:
+            rates = torch.exp(self.raw_decay.float().clamp(-12.0, 4.0))
+        else:
+            rates = torch.nn.functional.softplus(self.raw_decay.float())
+
+        penalties = []
+        if self.num_rel > 0:
+            penalties.append(-rates[: self.num_rel].view(1, 1, self.num_rel) * rel_f.unsqueeze(-1))
+        if self.num_tpx > 0:
+            tpx_f = (times if times is not None else rel_days).to(device=last_hidden.device, dtype=torch.float32).abs()
+            penalties.append(-rates[self.num_rel :].view(1, 1, self.num_tpx) * tpx_f.unsqueeze(-1))
+        time_bias = torch.cat(penalties, dim=-1)
+
         sal = self.salience(last_hidden.to(dtype=self.salience.weight.dtype)).float()
-        scores = sal - decay_rates * rel_f.unsqueeze(-1)
-        scores = scores.masked_fill(~valid_mask.unsqueeze(-1), -1e4)
+        scores = (sal + time_bias).masked_fill(~valid_mask.unsqueeze(-1), -1e4)
         weights = torch.softmax(scores, dim=1)
         pooled_k = torch.einsum("blk,bld->bkd", weights, h_f).reshape(h_f.size(0), self.num_scales * h_f.size(-1))
         out_dtype = self.out_norm.weight.dtype
@@ -512,9 +546,24 @@ class PatientEmbeddingModelFactory:
                 getattr(custom_embed, "exp_decay_half_lives", None)
                 or (config_dict or {}).get("exp_decay_half_lives", None)
             )
-            model.exp_decay_pool = ExpDecayAttentionPool(hidden_size, half_lives=hl).to(
-                dtype=model.dtype, device=model.device
+            tpx_hl = (
+                getattr(custom_embed, "exp_decay_tpx_half_lives", None)
+                or (config_dict or {}).get("exp_decay_tpx_half_lives", None)
             )
+            use_exp_rate = bool(
+                getattr(custom_embed, "exp_decay_use_exp_rate", False)
+                or (config_dict or {}).get("exp_decay_use_exp_rate", False)
+            )
+            sal_bias = getattr(custom_embed, "exp_decay_salience_bias", True)
+            if config_dict and "exp_decay_salience_bias" in config_dict:
+                sal_bias = bool(config_dict["exp_decay_salience_bias"])
+            model.exp_decay_pool = ExpDecayAttentionPool(
+                hidden_size,
+                half_lives=hl,
+                tpx_half_lives=tpx_hl,
+                use_exp_rate=use_exp_rate,
+                salience_bias=sal_bias,
+            ).to(dtype=model.dtype, device=model.device)
 
         use_mh_exp_decay = bool(
             getattr(custom_embed, "use_mh_exp_decay_pooling", False)
@@ -826,7 +875,10 @@ class PatientEmbeddingModelFactory:
                             if attn_mask is not None
                             else torch.ones(last_hidden.shape[:2], device=last_hidden.device, dtype=torch.bool)
                         )
-                        pooled = pooled + self.exp_decay_pool(last_hidden, rel_days, base_valid).to(dtype=pooled.dtype)
+                        ev_times = getattr(self.patient_embedder, "_last_times", None)
+                        pooled = pooled + self.exp_decay_pool(
+                            last_hidden, rel_days, base_valid, times=ev_times
+                        ).to(dtype=pooled.dtype)
                     if rel_days is not None and hasattr(self, "mh_exp_decay_pool"):
                         base_valid = (
                             attn_mask.to(device=last_hidden.device).bool()
@@ -1119,6 +1171,9 @@ class PatientEmbeddingLayer(nn.Module):
         recency_pool_windows: list[int] | None = None,
         use_exp_decay_pooling: bool = False,
         exp_decay_half_lives: list[float] | None = None,
+        exp_decay_tpx_half_lives: list[float] | None = None,
+        exp_decay_use_exp_rate: bool = False,
+        exp_decay_salience_bias: bool = True,
         use_mh_exp_decay_pooling: bool = False,
         mh_exp_decay_half_lives: list[float] | None = None,
         mh_exp_decay_tpx_half_lives: list[float] | None = None,
@@ -1142,6 +1197,9 @@ class PatientEmbeddingLayer(nn.Module):
         self.recency_pool_windows = [int(w) for w in recency_pool_windows] if recency_pool_windows else []
         self.use_exp_decay_pooling = bool(use_exp_decay_pooling)
         self.exp_decay_half_lives = [float(h) for h in exp_decay_half_lives] if exp_decay_half_lives else None
+        self.exp_decay_tpx_half_lives = [float(h) for h in exp_decay_tpx_half_lives] if exp_decay_tpx_half_lives else None
+        self.exp_decay_use_exp_rate = bool(exp_decay_use_exp_rate)
+        self.exp_decay_salience_bias = bool(exp_decay_salience_bias)
         self.use_mh_exp_decay_pooling = bool(use_mh_exp_decay_pooling)
         self.mh_exp_decay_half_lives = [float(h) for h in mh_exp_decay_half_lives] if mh_exp_decay_half_lives else None
         self.mh_exp_decay_tpx_half_lives = [float(h) for h in mh_exp_decay_tpx_half_lives] if mh_exp_decay_tpx_half_lives else None
