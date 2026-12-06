@@ -479,6 +479,9 @@ def finetune_discriminative_model(
                 "recency_pool_windows": list(model_cfg["embedding_layer_config"].get("recency_pool_windows") or []),
                 "use_exp_decay_pooling": bool(model_cfg["embedding_layer_config"].get("use_exp_decay_pooling", False)),
                 "exp_decay_half_lives": list(model_cfg["embedding_layer_config"].get("exp_decay_half_lives") or []),
+                "use_mh_exp_decay_pooling": bool(model_cfg["embedding_layer_config"].get("use_mh_exp_decay_pooling", False)),
+                "mh_exp_decay_half_lives": list(model_cfg["embedding_layer_config"].get("mh_exp_decay_half_lives") or []),
+                "mh_exp_decay_tpx_half_lives": list(model_cfg["embedding_layer_config"].get("mh_exp_decay_tpx_half_lives") or []),
                 "undersampling_mode": str(cfg.get("undersampling_mode", "global")),
                 "patient_weight_alpha": float(cfg.get("patient_weight_alpha", 0.0)),
                 "landmark_bottleneck_dim": model_cfg["embedding_layer_config"].get("landmark_bottleneck_dim"),
@@ -576,6 +579,7 @@ class PrefixAwareTrainer(GradientClippingGuard, Trainer):
         "classifier.",
         "recency_cls_fusion.",
         "exp_decay_pool.",
+        "mh_exp_decay_pool.",
         "static_cls_fusion.",
         "landmark_cls_fusion.",
         "patient_embedder.landmark_encoder.",
@@ -586,6 +590,10 @@ class PrefixAwareTrainer(GradientClippingGuard, Trainer):
         super().__init__(*args, **kwargs)
         if self.compute_loss_func is not None:
             self.model_accepts_loss_kwargs = False
+
+    def get_decay_parameter_names(self, model):
+        names = super().get_decay_parameter_names(model)
+        return [n for n in names if not n.endswith("log_decay") and not n.endswith("raw_decay")]
 
     def create_optimizer(self):
         if self.optimizer is not None:

@@ -61,6 +61,75 @@ class ExpDecayAttentionPool(nn.Module):
         return self.out_proj(self.out_norm(pooled_k.to(dtype=out_dtype))).to(dtype=orig_dtype)
 
 
+class MultiHeadExpDecayPool(nn.Module):
+    """Multi-head learnable log-rate exponential time-decay attention pooling.
+
+    Supports both landmark-anchored recency heads (`rel_days = max(0, landmark_fup - t_i)`)
+    and optional transplant-day-anchored heads (`|t_i|` on strictly causal `t_i <= landmark_fup`
+    sequences). Each head `k` projects values into its own subspace `V_k h_i` of dimension
+    `D // K` (`384 // 4 = 96`, `384 // 6 = 64`, `384 // 8 = 48`), uses scale-invariant
+    `lambda_k = exp(log_decay_k)` and bias-free content salience `w_k^T h_i`, and fuses via
+    a zero-initialized residual `out_proj(LayerNorm(concat_k z_k))`.
+    """
+
+    def __init__(
+        self,
+        hidden_size: int,
+        rel_half_lives: list[float] | None = None,
+        tpx_half_lives: list[float] | None = None,
+    ):
+        super().__init__()
+        rel_hl = [float(h) for h in (rel_half_lives or [7.0, 30.0, 90.0, 365.0])]
+        tpx_hl = [float(h) for h in (tpx_half_lives or [])]
+        self.num_rel = len(rel_hl)
+        self.num_tpx = len(tpx_hl)
+        self.num_heads = self.num_rel + self.num_tpx
+        if self.num_heads <= 0 or hidden_size % self.num_heads != 0:
+            raise ValueError(f"hidden_size={hidden_size} must be divisible by num_heads={self.num_heads}")
+        self.head_dim = hidden_size // self.num_heads
+
+        all_hl = rel_hl + tpx_hl
+        init_log_rates = [math.log(math.log(2.0) / max(h, 1e-3)) for h in all_hl]
+        self.log_decay = nn.Parameter(torch.tensor(init_log_rates, dtype=torch.float32))
+        self.salience = nn.Linear(hidden_size, self.num_heads, bias=False)
+        nn.init.zeros_(self.salience.weight)
+        self.v_proj = nn.Linear(hidden_size, hidden_size, bias=False)
+        self.out_norm = nn.LayerNorm(hidden_size)
+        self.out_proj = nn.Linear(hidden_size, hidden_size)
+        nn.init.zeros_(self.out_proj.weight)
+        nn.init.zeros_(self.out_proj.bias)
+
+    def forward(
+        self,
+        last_hidden: torch.Tensor,
+        rel_days: torch.Tensor,
+        times: torch.Tensor,
+        valid_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        orig_dtype = last_hidden.dtype
+        bsz, seq_len, hidden = last_hidden.shape
+        rel_f = rel_days.to(device=last_hidden.device, dtype=torch.float32).clamp(min=0.0)
+        rates = torch.exp(self.log_decay.float().clamp(-12.0, 4.0))  # (K,)
+
+        time_penalties = []
+        if self.num_rel > 0:
+            time_penalties.append(-rates[: self.num_rel].view(1, 1, self.num_rel) * rel_f.unsqueeze(-1))
+        if self.num_tpx > 0:
+            tpx_f = times.to(device=last_hidden.device, dtype=torch.float32).abs()
+            time_penalties.append(-rates[self.num_rel :].view(1, 1, self.num_tpx) * tpx_f.unsqueeze(-1))
+        time_bias = torch.cat(time_penalties, dim=-1)  # (B, L, K)
+
+        sal = self.salience(last_hidden.to(dtype=self.salience.weight.dtype)).float()
+        scores = (sal + time_bias).masked_fill(~valid_mask.unsqueeze(-1), -1e4)
+        weights = torch.softmax(scores, dim=1)  # (B, L, K)
+
+        vals = self.v_proj(last_hidden.to(dtype=self.v_proj.weight.dtype)).float()
+        vals = vals.view(bsz, seq_len, self.num_heads, self.head_dim)
+        pooled_heads = torch.einsum("blk,blkd->bkd", weights, vals).reshape(bsz, hidden)
+        out_dtype = self.out_norm.weight.dtype
+        return self.out_proj(self.out_norm(pooled_heads.to(dtype=out_dtype))).to(dtype=orig_dtype)
+
+
 class PatientEmbeddingModelFactory:
     """
     Factory to handle the lifecycle of a patient embedding model:
@@ -447,6 +516,23 @@ class PatientEmbeddingModelFactory:
                 dtype=model.dtype, device=model.device
             )
 
+        use_mh_exp_decay = bool(
+            getattr(custom_embed, "use_mh_exp_decay_pooling", False)
+            or (config_dict or {}).get("use_mh_exp_decay_pooling", False)
+        )
+        if task == "classification" and use_mh_exp_decay:
+            rel_hl = (
+                getattr(custom_embed, "mh_exp_decay_half_lives", None)
+                or (config_dict or {}).get("mh_exp_decay_half_lives", None)
+            )
+            tpx_hl = (
+                getattr(custom_embed, "mh_exp_decay_tpx_half_lives", None)
+                or (config_dict or {}).get("mh_exp_decay_tpx_half_lives", None)
+            )
+            model.mh_exp_decay_pool = MultiHeadExpDecayPool(
+                hidden_size, rel_half_lives=rel_hl, tpx_half_lives=tpx_hl
+            ).to(dtype=model.dtype, device=model.device)
+
         if task == "classification" and getattr(custom_embed, "landmark_encoder", None) is not None:
             # Direct semi-static landmark summary residual fusion (zero-init for smooth fine-tuning)
             cls_drop_lm = float(
@@ -741,6 +827,16 @@ class PatientEmbeddingModelFactory:
                             else torch.ones(last_hidden.shape[:2], device=last_hidden.device, dtype=torch.bool)
                         )
                         pooled = pooled + self.exp_decay_pool(last_hidden, rel_days, base_valid).to(dtype=pooled.dtype)
+                    if rel_days is not None and hasattr(self, "mh_exp_decay_pool"):
+                        base_valid = (
+                            attn_mask.to(device=last_hidden.device).bool()
+                            if attn_mask is not None
+                            else torch.ones(last_hidden.shape[:2], device=last_hidden.device, dtype=torch.bool)
+                        )
+                        ev_times = getattr(self.patient_embedder, "_last_times", rel_days)
+                        pooled = pooled + self.mh_exp_decay_pool(
+                            last_hidden, rel_days, ev_times, base_valid
+                        ).to(dtype=pooled.dtype)
                     if static_ctx is not None and hasattr(self, "static_cls_fusion"):
                         fusion_dtype = self.static_cls_fusion[0].weight.dtype
                         pooled = pooled + self.static_cls_fusion(static_ctx.to(dtype=fusion_dtype)).to(dtype=pooled.dtype)
@@ -1023,6 +1119,9 @@ class PatientEmbeddingLayer(nn.Module):
         recency_pool_windows: list[int] | None = None,
         use_exp_decay_pooling: bool = False,
         exp_decay_half_lives: list[float] | None = None,
+        use_mh_exp_decay_pooling: bool = False,
+        mh_exp_decay_half_lives: list[float] | None = None,
+        mh_exp_decay_tpx_half_lives: list[float] | None = None,
         landmark_summary_group_dims: list[int] | None = None,
         landmark_bottleneck_dim: int | None = None,
         landmark_dropout: float | None = None,
@@ -1043,6 +1142,9 @@ class PatientEmbeddingLayer(nn.Module):
         self.recency_pool_windows = [int(w) for w in recency_pool_windows] if recency_pool_windows else []
         self.use_exp_decay_pooling = bool(use_exp_decay_pooling)
         self.exp_decay_half_lives = [float(h) for h in exp_decay_half_lives] if exp_decay_half_lives else None
+        self.use_mh_exp_decay_pooling = bool(use_mh_exp_decay_pooling)
+        self.mh_exp_decay_half_lives = [float(h) for h in mh_exp_decay_half_lives] if mh_exp_decay_half_lives else None
+        self.mh_exp_decay_tpx_half_lives = [float(h) for h in mh_exp_decay_tpx_half_lives] if mh_exp_decay_tpx_half_lives else None
         self.landmark_summary_group_dims = [int(d) for d in landmark_summary_group_dims] if landmark_summary_group_dims else None
         self.landmark_bottleneck_dim = int(landmark_bottleneck_dim) if landmark_bottleneck_dim is not None else None
         self.landmark_dropout = float(landmark_dropout) if landmark_dropout is not None else max(0.1, float(dropout_prob))
@@ -1177,6 +1279,7 @@ class PatientEmbeddingLayer(nn.Module):
         lm_fup = kwargs.get("landmark_fup")
         t_ref_1d = lm_fup.to(device=times.device, dtype=times.dtype) if lm_fup is not None else times.max(dim=1).values
         self._last_landmark_fup = t_ref_1d
+        self._last_times = times
         self._last_rel_days = torch.clamp(t_ref_1d.view(-1, 1) - times, min=0.0)
         x = self.add_time_embeddings(x, times, landmark_fup=lm_fup)
 
