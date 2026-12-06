@@ -344,6 +344,7 @@ class WeightedCELoss(nn.Module):
         class_weights: list | torch.Tensor = None,
         head_weights: list | torch.Tensor = None,
         reduction: str = "mean",
+        label_smoothing: float = 0.0,
     ):
         super().__init__()
         if class_weights is not None:
@@ -360,6 +361,7 @@ class WeightedCELoss(nn.Module):
             self.head_weights = None
             
         self.reduction = reduction
+        self.label_smoothing = float(label_smoothing)
 
     def forward(
         self,
@@ -370,8 +372,11 @@ class WeightedCELoss(nn.Module):
         # Create mask for valid labels
         valid_mask = (targets != -100).float()
 
-        # Create safe targets for calculation
+        # Create safe targets for calculation (with optional binary label smoothing)
         safe_targets = targets.clamp(min=0, max=1)
+        if self.label_smoothing > 0.0:
+            eps = self.label_smoothing
+            safe_targets = safe_targets * (1.0 - eps) + 0.5 * eps
 
         weight = self.pos_weight
         if weight is not None and weight.device != inputs.device:

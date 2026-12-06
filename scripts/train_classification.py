@@ -5,6 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import argparse
 import gc
 import json
+import re
 import shutil
 import numpy as np
 import torch
@@ -431,6 +432,8 @@ def finetune_discriminative_model(
     ft_cfg = cfg["finetuner"].copy()
     patience = ft_cfg.pop("early_stopping_patience", 20)
     head_lr_multiplier = float(ft_cfg.pop("head_lr_multiplier", 1.0))
+    llrd_decay = float(ft_cfg.pop("llrd_decay", 1.0) or 1.0)
+    ema_decay = float(ft_cfg.pop("ema_decay", 0.0) or 0.0)
     soup_top_k = int(ft_cfg.pop("soup_top_k", 1) or 1)
     callbacks = [EarlyStoppingCallback(early_stopping_patience=patience)]
     if hasattr(train_dataset, "set_epoch") and getattr(train_dataset, "mode", None) == "random_landmark":
@@ -486,6 +489,9 @@ def finetune_discriminative_model(
                 "landmark_dropout": model_cfg["embedding_layer_config"].get("landmark_dropout"),
                 "landmark_fup_gate": bool(model_cfg["embedding_layer_config"].get("landmark_fup_gate", False)),
                 "head_lr_multiplier": head_lr_multiplier,
+                "llrd_decay": llrd_decay,
+                "ema_decay": ema_decay,
+                "soup_top_k": soup_top_k,
                 "backbone_lr": float(ft_cfg.get("learning_rate", 0.0)),
             },
             f, indent=2,
@@ -509,8 +515,11 @@ def finetune_discriminative_model(
     soup_cb = TopKCheckpointSoupCallback(top_k=soup_top_k, metric_name=soup_metric) if soup_top_k > 1 else None
     if soup_cb is not None:
         callbacks.append(soup_cb)
+    ema_cb = WeightEMACallback(decay=ema_decay, metric_name=soup_metric) if ema_decay > 0.0 else None
+    if ema_cb is not None:
+        callbacks.append(ema_cb)
 
-    # Trainer (standard HuggingFace + optional differential LR for fresh heads/tabular modules)
+    # Trainer (standard HuggingFace + optional differential LR / LLRD / Weight EMA)
     trainer = PrefixAwareTrainer(
         model=model,
         train_dataset=train_dataset, 
@@ -522,12 +531,16 @@ def finetune_discriminative_model(
         callbacks=callbacks,
         preprocess_logits_for_metrics=preprocess_logits_for_metrics,
         head_lr_multiplier=head_lr_multiplier,
+        llrd_decay=llrd_decay,
+        ema_cb=ema_cb,
     )
     trainer.remove_callback(PrinterCallback)
 
     # Fine-tune the model (unless --eval-only was requested on an already-trained checkpoint)
     if not cli_args.eval_only:
         trainer.train()
+        if ema_cb is not None:
+            ema_cb.apply_best_ema(trainer)
         if soup_cb is not None:
             soup_cb.apply_uniform_soup(trainer)
 
@@ -620,11 +633,88 @@ class TopKCheckpointSoupCallback(TrainerCallback):
             trainer.save_model(trainer.state.best_model_checkpoint)
 
 
+class WeightEMACallback(TrainerCallback):
+    """Exponential Moving Average of model weights (Polyak & Juditsky 1992).
+
+    Maintains a float32 shadow copy of all floating-point parameters/buffers on the
+    model's device, updates it after every optimizer step, evaluates EMA weights
+    during validation (via PrefixAwareTrainer.evaluate), and saves the best-validation
+    EMA snapshot to disk after `trainer.train()`.
+    """
+
+    def __init__(self, decay: float = 0.99, metric_name: str = "eval_all_early_stopping_metric"):
+        self.decay = float(decay)
+        self.metric_name = metric_name
+        self.shadow: dict[str, torch.Tensor] | None = None
+        self.best_score: float = -float("inf")
+        self.best_step: int = -1
+        self.best_shadow: dict[str, torch.Tensor] | None = None
+        self.applied: bool = False
+
+    def on_train_begin(self, args, state, control, model=None, **kwargs):
+        if model is None:
+            return
+        self.shadow = {
+            k: v.detach().float().clone()
+            for k, v in model.state_dict().items()
+            if v.is_floating_point()
+        }
+
+    def on_step_end(self, args, state, control, model=None, **kwargs):
+        if model is None or self.shadow is None:
+            return
+        d = self.decay
+        with torch.no_grad():
+            for k, v in model.state_dict().items():
+                if k in self.shadow:
+                    self.shadow[k].mul_(d).add_(v.detach().float(), alpha=1.0 - d)
+
+    def swap_in(self, model: torch.nn.Module) -> dict[str, torch.Tensor]:
+        backup: dict[str, torch.Tensor] = {}
+        with torch.no_grad():
+            for k, v in model.state_dict().items():
+                if k in self.shadow:
+                    backup[k] = v.detach().clone()
+                    v.copy_(self.shadow[k].to(dtype=v.dtype, device=v.device))
+        return backup
+
+    def restore(self, model: torch.nn.Module, backup: dict[str, torch.Tensor]) -> None:
+        with torch.no_grad():
+            for k, v in model.state_dict().items():
+                if k in backup:
+                    v.copy_(backup[k])
+
+    def on_evaluate(self, args, state, control, metrics=None, model=None, **kwargs):
+        if self.shadow is None or not metrics or self.metric_name not in metrics:
+            return
+        score = float(metrics[self.metric_name])
+        if np.isfinite(score) and score > self.best_score:
+            self.best_score = score
+            self.best_step = int(state.global_step)
+            self.best_shadow = {k: v.detach().float().cpu().clone() for k, v in self.shadow.items()}
+
+    def apply_best_ema(self, trainer: Trainer) -> None:
+        target = self.best_shadow if self.best_shadow is not None else self.shadow
+        if target is None:
+            return
+        print(
+            f"    [Weight EMA] Applying best EMA weights (decay={self.decay}, "
+            f"step={self.best_step}, {self.metric_name}={self.best_score:.4f})"
+        )
+        with torch.no_grad():
+            for k, v in trainer.model.state_dict().items():
+                if k in target:
+                    v.copy_(target[k].to(dtype=v.dtype, device=v.device))
+        self.applied = True
+        if trainer.state.best_model_checkpoint:
+            trainer.save_model(trainer.state.best_model_checkpoint)
+
+
 class PrefixAwareTrainer(GradientClippingGuard, Trainer):
     """
     Trainer that keeps per-FUP evaluation prefixes in sync, supports optional differential
-    learning rates for freshly initialized classification/tabular modules vs. the pretrained
-    backbone, and adds gradient clipping diagnostics + a non-finite gradient guard.
+    learning rates / layer-wise LR decay (LLRD) / Weight EMA, and adds gradient clipping
+    diagnostics + a non-finite gradient guard.
     """
     _HEAD_PARAM_PREFIXES = (
         "head.",
@@ -635,9 +725,19 @@ class PrefixAwareTrainer(GradientClippingGuard, Trainer):
         "landmark_cls_fusion.",
         "patient_embedder.landmark_encoder.",
     )
+    _LAYER_RE = re.compile(r"(?:^|\.)(?:layers|layer)\.(\d+)\.")
 
-    def __init__(self, *args, head_lr_multiplier: float = 1.0, **kwargs):
+    def __init__(
+        self,
+        *args,
+        head_lr_multiplier: float = 1.0,
+        llrd_decay: float = 1.0,
+        ema_cb: WeightEMACallback | None = None,
+        **kwargs,
+    ):
         self.head_lr_multiplier = float(head_lr_multiplier)
+        self.llrd_decay = float(llrd_decay)
+        self.ema_cb = ema_cb
         super().__init__(*args, **kwargs)
         if self.compute_loss_func is not None:
             self.model_accepts_loss_kwargs = False
@@ -649,7 +749,9 @@ class PrefixAwareTrainer(GradientClippingGuard, Trainer):
     def create_optimizer(self):
         if self.optimizer is not None:
             return self.optimizer
-        if abs(self.head_lr_multiplier - 1.0) < 1e-6:
+        use_head_mult = abs(self.head_lr_multiplier - 1.0) >= 1e-6
+        use_llrd = abs(self.llrd_decay - 1.0) >= 1e-6
+        if not use_head_mult and not use_llrd:
             return super().create_optimizer()
 
         opt_model = self.model
@@ -658,33 +760,57 @@ class PrefixAwareTrainer(GradientClippingGuard, Trainer):
         head_lr = base_lr * self.head_lr_multiplier
         wd = float(self.args.weight_decay)
 
-        bb_decay, bb_nodecay, hd_decay, hd_nodecay = [], [], [], []
+        layer_ids = [
+            int(m.group(1))
+            for n, p in opt_model.named_parameters()
+            if p.requires_grad and (m := self._LAYER_RE.search(n))
+        ]
+        num_layers = (max(layer_ids) + 1) if layer_ids else 0
+
+        grouped: dict[tuple[float, float], list[torch.nn.Parameter]] = {}
         for name, param in opt_model.named_parameters():
             if not param.requires_grad:
                 continue
             is_head = any(name.startswith(pref) or (f".{pref}" in name) for pref in self._HEAD_PARAM_PREFIXES)
             use_decay = (name in decay_parameters) and ("fup_gate" not in name)
+            param_wd = wd if use_decay else 0.0
+
             if is_head:
-                (hd_decay if use_decay else hd_nodecay).append(param)
+                param_lr = head_lr
+            elif not use_llrd:
+                param_lr = base_lr
             else:
-                (bb_decay if use_decay else bb_nodecay).append(param)
+                m = self._LAYER_RE.search(name)
+                if m is not None:
+                    layer_idx = int(m.group(1))
+                    depth = num_layers - layer_idx  # top layer (L-1) -> depth 1, bottom (0) -> depth L
+                elif "final_norm" in name or "final_layer_norm" in name:
+                    depth = 1
+                else:
+                    depth = num_layers + 1  # embeddings / patient_embedder
+                param_lr = base_lr * (self.llrd_decay ** depth)
 
-        groups = []
-        if bb_decay:
-            groups.append({"params": bb_decay, "lr": base_lr, "weight_decay": wd})
-        if bb_nodecay:
-            groups.append({"params": bb_nodecay, "lr": base_lr, "weight_decay": 0.0})
-        if hd_decay:
-            groups.append({"params": hd_decay, "lr": head_lr, "weight_decay": wd})
-        if hd_nodecay:
-            groups.append({"params": hd_nodecay, "lr": head_lr, "weight_decay": 0.0})
+            key = (round(param_lr, 12), param_wd)
+            grouped.setdefault(key, []).append(param)
 
-        bb_n = sum(p.numel() for p in bb_decay) + sum(p.numel() for p in bb_nodecay)
-        hd_n = sum(p.numel() for p in hd_decay) + sum(p.numel() for p in hd_nodecay)
-        print(
-            f"    [Differential LR] backbone_lr={base_lr:.2e} ({bb_n/1e6:.2f}M params) | "
-            f"head_lr={head_lr:.2e} ({hd_n/1e6:.2f}M params, mult={self.head_lr_multiplier:.1f}x)"
-        )
+        groups = [
+            {"params": params, "lr": lr, "weight_decay": grp_wd}
+            for (lr, grp_wd), params in sorted(grouped.items(), key=lambda x: (-x[0][0], -x[0][1]))
+        ]
+
+        if use_llrd:
+            top_lr = base_lr * (self.llrd_decay ** 1)
+            bot_lr = base_lr * (self.llrd_decay ** max(1, num_layers))
+            emb_lr = base_lr * (self.llrd_decay ** (num_layers + 1))
+            print(
+                f"    [LLRD] decay={self.llrd_decay:.2f}, num_layers={num_layers} ({len(groups)} groups) | "
+                f"head_lr={head_lr:.2e} | layer_top_lr={top_lr:.2e} | layer_0_lr={bot_lr:.2e} | embed_lr={emb_lr:.2e}"
+            )
+        else:
+            print(
+                f"    [Differential LR] backbone_lr={base_lr:.2e} | "
+                f"head_lr={head_lr:.2e} (mult={self.head_lr_multiplier:.1f}x, {len(groups)} groups)"
+            )
 
         optimizer_cls, optimizer_kwargs = self.get_optimizer_cls_and_kwargs(self.args)
         optimizer_kwargs.pop("lr", None)
@@ -694,7 +820,12 @@ class PrefixAwareTrainer(GradientClippingGuard, Trainer):
     def evaluate(self, eval_dataset=None, ignore_keys=None, metric_key_prefix="eval"):
         if hasattr(self.compute_metrics, "current_prefix"):
             self.compute_metrics.current_prefix = metric_key_prefix
-            
+        if self.ema_cb is not None and self.ema_cb.shadow is not None and not self.ema_cb.applied:
+            backup = self.ema_cb.swap_in(self.model)
+            try:
+                return super().evaluate(eval_dataset, ignore_keys, metric_key_prefix)
+            finally:
+                self.ema_cb.restore(self.model, backup)
         return super().evaluate(eval_dataset, ignore_keys, metric_key_prefix)
 
 
