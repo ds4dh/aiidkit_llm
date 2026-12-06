@@ -11,7 +11,7 @@ import torch
 import wandb
 import yaml
 from datasets import Dataset
-from transformers import Trainer, TrainingArguments, EarlyStoppingCallback, EvalPrediction
+from transformers import Trainer, TrainingArguments, EarlyStoppingCallback, EvalPrediction, TrainerCallback
 from transformers.trainer_callback import PrinterCallback
 from peft import LoraConfig, get_peft_model
 from src.utils import apply_config_overrides, load_optuna_json_overrides
@@ -431,6 +431,7 @@ def finetune_discriminative_model(
     ft_cfg = cfg["finetuner"].copy()
     patience = ft_cfg.pop("early_stopping_patience", 20)
     head_lr_multiplier = float(ft_cfg.pop("head_lr_multiplier", 1.0))
+    soup_top_k = int(ft_cfg.pop("soup_top_k", 1) or 1)
     callbacks = [EarlyStoppingCallback(early_stopping_patience=patience)]
     if hasattr(train_dataset, "set_epoch") and getattr(train_dataset, "mode", None) == "random_landmark":
         callbacks.append(make_dynamic_epoch_callback(train_dataset))
@@ -504,6 +505,11 @@ def finetune_discriminative_model(
         run_name = f"{run_id}_{run_subdir}"
         wandb.init(project=workspace, name=run_name, config=cfg)
 
+    soup_metric = ft_cfg.get("metric_for_best_model", "eval_all_early_stopping_metric")
+    soup_cb = TopKCheckpointSoupCallback(top_k=soup_top_k, metric_name=soup_metric) if soup_top_k > 1 else None
+    if soup_cb is not None:
+        callbacks.append(soup_cb)
+
     # Trainer (standard HuggingFace + optional differential LR for fresh heads/tabular modules)
     trainer = PrefixAwareTrainer(
         model=model,
@@ -522,6 +528,8 @@ def finetune_discriminative_model(
     # Fine-tune the model (unless --eval-only was requested on an already-trained checkpoint)
     if not cli_args.eval_only:
         trainer.train()
+        if soup_cb is not None:
+            soup_cb.apply_uniform_soup(trainer)
 
     # Log learned FUP-gate profile if enabled
     lm_enc = getattr(getattr(trainer.model, "patient_embedder", None), "landmark_encoder", None)
@@ -563,6 +571,53 @@ def finetune_discriminative_model(
     gc.collect()  
     if torch.cuda.is_available():
         torch.cuda.empty_cache()  
+
+
+class TopKCheckpointSoupCallback(TrainerCallback):
+    """Uniform Model Soup (Wortsman et al., ICML 2022) over the top-K validation snapshots.
+
+    Keeps the top-K model state_dicts in CPU float32 RAM (~60 MB each for 15.5M params)
+    during training and uniformly averages them after `trainer.train()`, saving the
+    averaged weights to `trainer.state.best_model_checkpoint`.
+    """
+
+    def __init__(self, top_k: int = 3, metric_name: str = "eval_all_early_stopping_metric"):
+        self.top_k = max(1, int(top_k))
+        self.metric_name = metric_name
+        self.top_snapshots: list[tuple[float, int, dict[str, torch.Tensor]]] = []
+
+    def on_evaluate(self, args, state, control, metrics=None, model=None, **kwargs):
+        if model is None or not metrics or self.metric_name not in metrics:
+            return
+        score = float(metrics[self.metric_name])
+        if not np.isfinite(score):
+            return
+        step = int(state.global_step)
+        if len(self.top_snapshots) >= self.top_k and score <= self.top_snapshots[-1][0]:
+            return
+        snap = {k: v.detach().float().cpu().clone() for k, v in model.state_dict().items()}
+        self.top_snapshots.append((score, step, snap))
+        self.top_snapshots.sort(key=lambda item: item[0], reverse=True)
+        if len(self.top_snapshots) > self.top_k:
+            self.top_snapshots = self.top_snapshots[: self.top_k]
+
+    def apply_uniform_soup(self, trainer: Trainer) -> None:
+        if len(self.top_snapshots) < 2:
+            return
+        k = len(self.top_snapshots)
+        steps_str = ", ".join(f"step {s} ({sc:.4f})" for sc, s, _ in self.top_snapshots)
+        print(f"    [Model Soup] Averaging top-{k} validation snapshots: {steps_str}")
+        ref_state = trainer.model.state_dict()
+        avg_state = {}
+        for name, ref_tensor in ref_state.items():
+            if ref_tensor.is_floating_point():
+                stacked = sum(snap[name] for _, _, snap in self.top_snapshots) / float(k)
+                avg_state[name] = stacked.to(dtype=ref_tensor.dtype, device=ref_tensor.device)
+            else:
+                avg_state[name] = self.top_snapshots[0][2][name].to(dtype=ref_tensor.dtype, device=ref_tensor.device)
+        trainer.model.load_state_dict(avg_state, strict=True)
+        if trainer.state.best_model_checkpoint:
+            trainer.save_model(trainer.state.best_model_checkpoint)
 
 
 class PrefixAwareTrainer(GradientClippingGuard, Trainer):
