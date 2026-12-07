@@ -100,6 +100,35 @@ prediction_tasks:
     ]
     fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600]
     horizons: [[30, 60, 90]]
+  death:
+    fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600]
+    horizons: [[360, 720, 1800]]
+  graft_loss:
+    fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600]
+    horizons: [[360, 720, 1800]]
+  multitask_outcomes:
+    tasks: [death, graft_loss]
+    fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600]
+    horizons: [[360, 720, 1800]]
+  multitask_long_13:
+    tasks: [
+      infection_bacteria,
+      infection_grp_enterobacterales,
+      infection_grp_gram_positive,
+      infection_grp_gn_nonfermenters,
+      infection_grp_clostridium,
+      infection_virus,
+      infection_grp_herpes_viruses,
+      infection_grp_cmv,
+      infection_grp_bkpyv,
+      infection_fungi,
+      infection_grp_candida,
+      death,
+      graft_loss,
+    ]
+    early_stopping_subset: [death, graft_loss]
+    fups: [0, 30, 60, 90, 120, 150, 180, 240, 300, 360, 540, 720, 900, 1080, 1440, 1800, 2700, 3600]
+    horizons: [[360, 720, 1800]]
   multitask_pan_13:
     tasks: [
       infection_bacteria,
