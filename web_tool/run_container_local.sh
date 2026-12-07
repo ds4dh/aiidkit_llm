@@ -5,8 +5,7 @@
 # Reproduces the exact isolated `ds4dh.unige.ch` deployment experience locally:
 #   1. Exports (or verifies) the de-identified embeddings-only `server_bundle/`
 #      containing ZERO raw patient data, ZERO ground-truth labels, and ZERO pickles.
-#   2. Enables HTTP Basic Auth (`AIIDKIT_BASIC_AUTH_USER` / `AIIDKIT_BASIC_AUTH_PASS`).
-#   3. Runs inside an isolated read-only container mounting ONLY code + `/data/bundle:ro`:
+#   2. Runs inside an isolated read-only container mounting ONLY code + `/data/bundle:ro`:
 #      - Uses `docker compose` automatically on workstations/servers with Docker.
 #      - Uses `apptainer exec --containall --cleanenv --no-home` on UNIGE Baobab HPC
 #        (where the Docker daemon is disabled on compute nodes), guaranteeing zero
@@ -14,7 +13,7 @@
 #
 # Usage:
 #   bash web_tool/run_container_local.sh
-#   bash web_tool/run_container_local.sh --port 5005 --user clinician --password demo-secret
+#   bash web_tool/run_container_local.sh --port 5005
 # ==============================================================================
 set -euo pipefail
 
@@ -30,16 +29,13 @@ if [[ -f "$ENV_FILE" ]]; then
 fi
 
 PORT="${AIIDKIT_PORT:-5000}"
-AUTH_USER="${AIIDKIT_BASIC_AUTH_USER:-clinician}"
-AUTH_PASS="${AIIDKIT_BASIC_AUTH_PASS:-aiidkit-preview}"
+URL_PREFIX="${AIIDKIT_URL_PREFIX:-/aiidkit/llm}"
 FORCE_EXPORT=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --port|-p) PORT="$2"; shift 2 ;;
-        --user|-u) AUTH_USER="$2"; shift 2 ;;
-        --password|--pass) AUTH_PASS="$2"; shift 2 ;;
-        --no-auth) AUTH_PASS=""; shift ;;
+        --prefix) URL_PREFIX="$2"; shift 2 ;;
         --reexport) FORCE_EXPORT=1; shift ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
     esac
@@ -64,20 +60,14 @@ fi
 echo "=============================================================================="
 echo "Starting Isolated AIIDKIT Container on $(hostname):${PORT}"
 echo "  Mode       : Embeddings-Only Bundle (/data/bundle:ro — ZERO raw patient data)"
-echo "  Local URL  : http://localhost:${PORT}"
-if [[ -n "$AUTH_PASS" ]]; then
-    echo "  Basic Auth : ENABLED (username: ${AUTH_USER} | password: ${AUTH_PASS})"
-else
-    echo "  Basic Auth : DISABLED"
-fi
+echo "  Local URL  : http://localhost:${PORT}${URL_PREFIX%/}/"
 echo "=============================================================================="
 
 # Step 2A: Native Docker Compose path (workstations / ds4dh.unige.ch)
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     cd "$PROJECT_DIR"
     AIIDKIT_PORT="$PORT" \
-    AIIDKIT_BASIC_AUTH_USER="$AUTH_USER" \
-    AIIDKIT_BASIC_AUTH_PASS="$AUTH_PASS" \
+    AIIDKIT_URL_PREFIX="$URL_PREFIX" \
     exec docker compose up --build
 fi
 
@@ -127,12 +117,11 @@ exec apptainer exec \
     --env NUMBA_CACHE_DIR=/var/cache/aiidkit/numba \
     --env AIIDKIT_HOST=0.0.0.0 \
     --env AIIDKIT_PORT="$PORT" \
+    --env AIIDKIT_URL_PREFIX="$URL_PREFIX" \
     --env AIIDKIT_BUNDLE_DIR=/data/bundle \
     --env AIIDKIT_RUNTIME_CACHE_DIR=/var/cache/aiidkit/runtime \
     --env AIIDKIT_USE_GPU="$USE_GPU_VAL" \
     --env AIIDKIT_TRUST_PROXY=true \
-    --env AIIDKIT_BASIC_AUTH_USER="$AUTH_USER" \
-    --env AIIDKIT_BASIC_AUTH_PASS="$AUTH_PASS" \
     "$SIF_IMAGE" \
     /opt/venv/bin/python -c "
 import app as web_app, config as CONFIG

@@ -12,13 +12,14 @@ services:
       - path: ./web_tool/.env
         required: false
     environment:
+      # Root FS is read-only; point HOME at the tmpfs so Gunicorn's control socket (~/.gunicorn) can be created
+      HOME: /tmp
+      AIIDKIT_URL_PREFIX: "${AIIDKIT_URL_PREFIX:-/aiidkit/llm}"
       AIIDKIT_BUNDLE_DIR: /data/bundle
       AIIDKIT_RUNTIME_CACHE_DIR: /var/cache/aiidkit/runtime
       NUMBA_CACHE_DIR: /var/cache/aiidkit/numba
       AIIDKIT_USE_GPU: "${AIIDKIT_USE_GPU:-false}"
       AIIDKIT_TRUST_PROXY: "${AIIDKIT_TRUST_PROXY:-true}"
-      AIIDKIT_BASIC_AUTH_USER: "${AIIDKIT_BASIC_AUTH_USER:-aiidkit}"
-      AIIDKIT_BASIC_AUTH_PASS: "${AIIDKIT_BASIC_AUTH_PASS:-}"
     volumes:
       # Mount ONLY the de-identified embeddings-only server bundle (read-only)
       - ./web_tool/server_bundle:/data/bundle:ro

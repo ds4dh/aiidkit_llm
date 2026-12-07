@@ -131,10 +131,8 @@ RUNTIME_CACHE_DIR: Path = Path(
     os.environ.get("AIIDKIT_RUNTIME_CACHE_DIR", str(Path(__file__).resolve().parent / ".cache"))
 )
 
-# Optional HTTP Basic Auth (RFC 7617) & Reverse-Proxy settings
-BASIC_AUTH_USER: str = os.environ.get("AIIDKIT_BASIC_AUTH_USER", "aiidkit")
-BASIC_AUTH_PASS: str = os.environ.get("AIIDKIT_BASIC_AUTH_PASS", "")
-BASIC_AUTH_REALM: str = os.environ.get("AIIDKIT_BASIC_AUTH_REALM", "AIIDKIT Clinical Decision Support")
+# Reverse-proxy & URL prefix settings (auth is handled externally by the reverse proxy)
+URL_PREFIX: str = os.environ.get("AIIDKIT_URL_PREFIX", "/aiidkit/llm").rstrip("/")
 TRUST_PROXY: bool = os.environ.get("AIIDKIT_TRUST_PROXY", "true").lower() not in ("0", "false", "no")
 
 

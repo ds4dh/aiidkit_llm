@@ -14,6 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     AIIDKIT_HOST=0.0.0.0 \
     AIIDKIT_PORT=5000 \
+    AIIDKIT_URL_PREFIX=/aiidkit/llm \
     AIIDKIT_BUNDLE_DIR=/data/bundle \
     AIIDKIT_RUNTIME_CACHE_DIR=/tmp/aiidkit_runtime_cache \
     AIIDKIT_TRUST_PROXY=true \
@@ -45,8 +46,13 @@ COPY src/model/patient_embedder.py /app/src/model/patient_embedder.py
 COPY web_tool/ /app/web_tool/
 
 # Run as unprivileged user (UID 1000)
+# /var/cache/aiidkit is pre-created and owned by aiidkit so that the named volume
+# mounted there (docker-compose.yml) inherits this ownership on first creation.
+# Otherwise Docker creates it root-owned and Numba/UMAP caching fails at import.
 RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin aiidkit \
-    && chown -R aiidkit:aiidkit /app
+    && mkdir -p /var/cache/aiidkit/numba /var/cache/aiidkit/runtime \
+    && chown -R aiidkit:aiidkit /app /var/cache/aiidkit \
+    && chmod -R 700 /var/cache/aiidkit
 
 USER aiidkit
 WORKDIR /app/web_tool
@@ -54,7 +60,7 @@ WORKDIR /app/web_tool
 EXPOSE 5000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:5000/api/health || exit 1
+    CMD curl -fsS "http://127.0.0.1:5000${AIIDKIT_URL_PREFIX}/api/health" || exit 1
 
 # Single Gunicorn worker + 4 threads shares the specialist model pool & UMAP manifolds in RAM
 # across concurrent requests (guarded by thread-safe _MODEL_LOCK in app.py).

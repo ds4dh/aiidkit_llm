@@ -23,12 +23,11 @@ import json
 import os
 from pathlib import Path
 import pickle
-import secrets
 import sys
 import threading
 import time
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Blueprint, Flask, jsonify, render_template, request, url_for
 from flask_cors import CORS
 import numpy as np
 from scipy.special import expit
@@ -1625,40 +1624,14 @@ def _real_predict_domain(
 # App Initialisation & Vocabulary Enrichment
 # ---------------------------------------------------------------------------
 
-app = Flask(__name__)
+URL_PREFIX = getattr(CONFIG, "URL_PREFIX", "/aiidkit/llm").rstrip("/")
+app = Flask(__name__, static_url_path=f"{URL_PREFIX}/static")
 if getattr(CONFIG, "TRUST_PROXY", True):
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 CORS(app)
+bp = Blueprint("web", __name__, url_prefix=URL_PREFIX)
 
 _PATHS = CONFIG.get_resolved_paths()
-
-
-@app.before_request
-def _enforce_basic_auth():
-    expected_pass = getattr(CONFIG, "BASIC_AUTH_PASS", "")
-    if not expected_pass:
-        return None
-    if request.path.rstrip("/") == "/api/health":
-        return None
-
-    expected_user = getattr(CONFIG, "BASIC_AUTH_USER", "aiidkit")
-    realm = getattr(CONFIG, "BASIC_AUTH_REALM", "AIIDKIT Clinical Decision Support").replace('"', "")
-    auth = request.authorization
-    if (
-        auth is None
-        or auth.username is None
-        or auth.password is None
-        or not (
-            secrets.compare_digest(auth.username.encode("utf-8"), expected_user.encode("utf-8"))
-            and secrets.compare_digest(auth.password.encode("utf-8"), expected_pass.encode("utf-8"))
-        )
-    ):
-        return Response(
-            "Authentication required.\n",
-            401,
-            {"WWW-Authenticate": f'Basic realm="{realm}", charset="UTF-8"'},
-        )
-    return None
 
 
 @app.after_request
@@ -1666,7 +1639,7 @@ def _add_security_headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    if request.path.startswith("/api/"):
+    if request.path.startswith(f"{URL_PREFIX}/api/") or request.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -1777,7 +1750,7 @@ def _ensure_cohort_for_domain_fup(d_key: str, fup: int) -> dict:
         return _MOCK_COHORT_CACHE[fup]
 
 
-@app.route("/api/health")
+@bp.route("/api/health")
 def api_health():
     mode = "embeddings_only" if (_USING_REAL_MODEL and _EMBEDDINGS_ONLY_MODE) else ("live_model" if _USING_REAL_MODEL else "demo")
     first_dom = next(iter(_DOMAINS.values()), None)
@@ -1785,20 +1758,20 @@ def api_health():
     return jsonify({
         "status": "ok",
         "mode": mode,
+        "url_prefix": URL_PREFIX or "/",
         "multi_domain": len(_DOMAINS) > 1,
         "domains_loaded": list(_DOMAINS.keys()),
         "models_in_ram": len(_LOADED_MODELS_LRU),
-        "auth_enabled": bool(getattr(CONFIG, "BASIC_AUTH_PASS", "")),
         "fups_loaded": fups_loaded,
     })
 
 
-@app.route("/")
+@bp.route("/")
 def index():
     return render_template("index.html")
 
 
-@app.route("/api/config")
+@bp.route("/api/config")
 def api_config():
     domains_payload = (
         [
@@ -1844,7 +1817,7 @@ def api_config():
     })
 
 
-@app.route("/api/cohort")
+@bp.route("/api/cohort")
 def api_cohort():
     fup_str = request.args.get("fup")
     domain_arg = request.args.get("domain")
@@ -1866,7 +1839,7 @@ def api_cohort():
         return jsonify({"error": f"Failed to load cohort: {exc}"}), 500
 
 
-@app.route("/api/examples/<example_type>")
+@bp.route("/api/examples/<example_type>")
 def api_example_patient(example_type: str):
     mapping = {
         "low": "low_risk.csv",
@@ -1975,7 +1948,7 @@ def _get_or_compute_prediction(
     return res
 
 
-@app.route("/api/predict", methods=["POST"])
+@bp.route("/api/predict", methods=["POST"])
 def api_predict():
     data = request.get_json(silent=True)
     if not data:
@@ -2030,6 +2003,11 @@ def api_predict():
         import traceback
         traceback.print_exc()
         return jsonify({"error": f"Prediction failed: {exc}"}), 500
+
+
+app.register_blueprint(bp)
+if URL_PREFIX:
+    app.add_url_rule("/api/health", endpoint="root_api_health", view_func=api_health)
 
 
 if __name__ == "__main__":

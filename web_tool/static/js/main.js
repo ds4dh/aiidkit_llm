@@ -231,7 +231,8 @@ window.AIIDKIT = (() => {
     return res.json();
   }
 
-  const fetchConfig = () => _fetch('api/config');
+  const _URLS = window.AIIDKIT_URLS || {};
+  const fetchConfig = () => _fetch(_URLS.config || 'api/config');
 
   const fetchCohort = async (fup, domainKey = null) => {
     const targetFup = fup != null ? fup : 30;
@@ -242,13 +243,14 @@ window.AIIDKIT = (() => {
     if (state.cohortsByDomain[dom][targetFup]) {
       return state.cohortsByDomain[dom][targetFup];
     }
-    const c = await _fetch(`api/cohort?fup=${targetFup}&domain=${encodeURIComponent(dom)}`);
+    const cohortUrl = _URLS.cohort || 'api/cohort';
+    const c = await _fetch(`${cohortUrl}?fup=${targetFup}&domain=${encodeURIComponent(dom)}`);
     state.cohortsByDomain[dom][targetFup] = c;
     return c;
   };
 
   function submitPrediction(events, horizon, fup, task, maxFup, background = false) {
-    return _fetch('api/predict', {
+    return _fetch(_URLS.predict || 'api/predict', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

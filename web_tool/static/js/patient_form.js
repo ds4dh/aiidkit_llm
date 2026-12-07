@@ -336,7 +336,11 @@ window.AIIDKIT_FORM = (() => {
   async function loadExample(type) {
     window.AIIDKIT?.showLoading?.('Loading example patient data…');
     try {
-      const res = await fetch(`api/examples/${encodeURIComponent(type)}`);
+      const exTpl = window.AIIDKIT_URLS && window.AIIDKIT_URLS.examplesBase;
+      const exUrl = exTpl
+        ? exTpl.replace('__TYPE__', encodeURIComponent(type))
+        : `api/examples/${encodeURIComponent(type)}`;
+      const res = await fetch(exUrl);
       if (!res.ok) {
         let msg = `HTTP ${res.status}`;
         try { const j = await res.json(); msg = j.error || msg; } catch (_) {}
