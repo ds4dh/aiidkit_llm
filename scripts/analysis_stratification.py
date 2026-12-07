@@ -1204,10 +1204,13 @@ def main():
                 embeddings_pt,
                 n_components=2,
                 metric="cosine",
-                min_dist=0.25,
+                min_dist=0.1,
                 min_cluster_size=15,
                 min_samples=5,
-                cluster_selection_method="leaf",
+                cluster_selection_method="eom",
+                fallback_to_leaf=True,
+                soft_assign_noise=True,
+                soft_noise_threshold=0.05,
             )
             cached_pt_ckpt = checkpoint_path_pt
             cached_pt_cluster = (reduced_pt, labels_pt_raw)
@@ -1238,16 +1241,19 @@ def main():
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-            print("\nRunning UMAP reductions on fine-tuned embeddings (cosine, leaf)...")
+            print("\nRunning UMAP reductions on fine-tuned embeddings (cosine, eom+soft)...")
             clusterer_ft = UMAP_HDBSCAN_Clusterer(n_optuna_trials=0)
             reduced_ft, labels_ft_raw = clusterer_ft.predict(
                 res_ft["embeddings"],
                 n_components=2,
                 metric="cosine",
-                min_dist=0.25,
+                min_dist=0.1,
                 min_cluster_size=15,
                 min_samples=5,
-                cluster_selection_method="leaf",
+                cluster_selection_method="eom",
+                fallback_to_leaf=True,
+                soft_assign_noise=True,
+                soft_noise_threshold=0.05,
             )
 
             cached_ft_ckpt = checkpoint_path_ft

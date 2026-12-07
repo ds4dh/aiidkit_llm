@@ -185,6 +185,9 @@ class UMAP_HDBSCAN_Clusterer:
         HDBSCAN_KEYS = {"min_cluster_size", "min_samples", "cluster_selection_method"}
         umap_args = {k: v for k, v in kwargs.items() if k in UMAP_KEYS}
         hdbscan_args = {k: v for k, v in kwargs.items() if k in HDBSCAN_KEYS}
+        soft_assign_noise = bool(kwargs.get("soft_assign_noise", False))
+        soft_noise_threshold = float(kwargs.get("soft_noise_threshold", 0.05))
+        fallback_to_leaf = bool(kwargs.get("fallback_to_leaf", False))
 
         if use_cuml:
             cp, cuml, err = _get_gpu_backend()
@@ -210,6 +213,9 @@ class UMAP_HDBSCAN_Clusterer:
             compute_clusters=compute_clusters,
             umap_args=umap_args,
             hdbscan_args=hdbscan_args,
+            soft_assign_noise=soft_assign_noise,
+            soft_noise_threshold=soft_noise_threshold,
+            fallback_to_leaf=fallback_to_leaf,
         )
 
     @staticmethod
@@ -252,6 +258,9 @@ class UMAP_HDBSCAN_Clusterer:
         compute_clusters=True,
         umap_args: dict[str, int|float|str]={},
         hdbscan_args: dict[str, int|float|str]={},
+        soft_assign_noise: bool = False,
+        soft_noise_threshold: float = 0.05,
+        fallback_to_leaf: bool = False,
     ):
         """
         Reduce embeddings with UMAP and cluster them with HDBSCAN on CPU
@@ -287,8 +296,32 @@ class UMAP_HDBSCAN_Clusterer:
             mcs = max(2, n_samples // 3)
             effective_hdbscan_args["min_cluster_size"] = mcs
             effective_hdbscan_args["min_samples"] = min(effective_hdbscan_args.get("min_samples", 5), max(1, mcs - 1))
+        if soft_assign_noise:
+            effective_hdbscan_args["prediction_data"] = True
         clusterer = hdbscan.HDBSCAN(**effective_hdbscan_args)
         cluster_labels = clusterer.fit_predict(reduced_embeddings)
+        if (
+            fallback_to_leaf
+            and effective_hdbscan_args.get("cluster_selection_method", "eom") == "eom"
+            and len(set(cluster_labels) - {-1}) < 2
+        ):
+            leaf_args = {**effective_hdbscan_args, "cluster_selection_method": "leaf"}
+            clusterer = hdbscan.HDBSCAN(**leaf_args)
+            cluster_labels = clusterer.fit_predict(reduced_embeddings)
+
+        if soft_assign_noise and len(set(cluster_labels) - {-1}) >= 2 and np.any(cluster_labels == -1):
+            try:
+                soft_probs = hdbscan.all_points_membership_vectors(clusterer)
+                if soft_probs.ndim == 2 and soft_probs.shape[0] == len(cluster_labels):
+                    noise_mask = cluster_labels == -1
+                    best_c = np.argmax(soft_probs, axis=1)
+                    best_p = np.max(soft_probs, axis=1)
+                    reassign = noise_mask & np.isfinite(best_p) & (best_p >= soft_noise_threshold)
+                    cluster_labels = cluster_labels.copy()
+                    cluster_labels[reassign] = best_c[reassign]
+            except Exception as e:
+                print(f"[WARNING] HDBSCAN soft noise assignment skipped: {e}")
+
         if len(set(cluster_labels) - {-1}) < 2 and n_samples >= 4:
             from sklearn.cluster import KMeans
             cluster_labels = KMeans(n_clusters=2, random_state=42, n_init="auto").fit_predict(reduced_embeddings)
