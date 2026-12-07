@@ -30,7 +30,7 @@ Dockerized Clinical Decision Support interface powered by `t-EAV-Transformer`.
    - `AIIDKIT_PORT` — Host port (default: `5000`)
    - `AIIDKIT_BIND_IP` — Bind address (default: `127.0.0.1`)
    - `AIIDKIT_BASIC_AUTH_USER` / `AIIDKIT_BASIC_AUTH_PASS` — Optional HTTP Basic Auth (leave password empty to disable or delegate to a reverse proxy)
-   - `AIIDKIT_USE_GPU` — `false` (default, CPU) or `true`
+   - `AIIDKIT_USE_GPU` — `false` (default, CPU-only out of the box) or `true` (requires building with `--build-arg PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu124` + NVIDIA Container Toolkit GPU passthrough)
 
 ## 2. Build & Run with Docker
 
@@ -53,7 +53,7 @@ Open `http://127.0.0.1:5000` in your browser.
 # View logs
 docker compose logs -f
 
-# Restart after replacing web_tool/server_bundle/
+# Restart after replacing web_tool/server_bundle/ (use `down -v && up -d` if model weights changed to refresh cached UMAP)
 docker compose restart
 
 # Stop container
