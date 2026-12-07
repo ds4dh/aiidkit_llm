@@ -1,6 +1,6 @@
 # Deploying AIIDKIT Web Tool with Docker (`ds4dh.unige.ch`)
 
-This guide explains how to package and run the AIIDKIT Clinical Decision Support Tool inside an isolated **Docker** container powered by the **Compact `8L × 384d` `t-EAV-Transformer` (`v4.0`, temporal split)** using **strictly de-identified patient embeddings** (zero raw clinical records on the web server) and **HTTP Basic Auth**.
+This guide explains how to package and run the AIIDKIT Clinical Decision Support Tool inside an isolated **Docker** container powered by the **Compact `8L × 384d` `t-EAV-Transformer` (`v4.0`, temporal split)** using **strictly de-identified patient embeddings** (zero raw clinical records on the web server). Authentication is handled externally by the reverse proxy (Nginx / Traefik).
 
 ---
 
@@ -37,8 +37,8 @@ server_bundle/
 apptainer exec --nv --bind "$HOME:$HOME,/home/shares/ds4dh:/home/shares/ds4dh,/srv/beegfs/scratch:/srv/beegfs/scratch" \
     research-env.sif /opt/venv/bin/python web_tool/export_server_bundle.py
 
-# Launch isolated local container preview with HTTP Basic Auth
-bash web_tool/run_container_local.sh --port 5000 --user clinician --password aiidkit-preview
+# Launch isolated local container preview
+bash web_tool/run_container_local.sh --port 5000
 ```
 
 ---
@@ -49,18 +49,18 @@ bash web_tool/run_container_local.sh --port 5000 --user clinician --password aii
    ```bash
    git clone https://github.com/ds4dh/aiidkit_llm.git aiidkit
    cd aiidkit
-   # Copy server_bundle/ (~1.14 GB) into ./web_tool/server_bundle/
+   # Copy server_bundle/ (~35 MB) into ./web_tool/server_bundle/
    ```
 
-2. **Configure environment (`web_tool/.env`)**:
+2. **Configure environment (`web_tool/.env`)** *(optional)*:
    ```bash
    cp web_tool/.env.example web_tool/.env
    ```
-   - Leave `AIIDKIT_BASIC_AUTH_PASS=` empty if Nginx/Traefik enforces Basic Auth in front of `127.0.0.1:5000`, or set `AIIDKIT_BASIC_AUTH_USER` / `AIIDKIT_BASIC_AUTH_PASS` for built-in app Basic Auth (`GET /api/health` remains unauthenticated for `HEALTHCHECK`).
+   - `AIIDKIT_URL_PREFIX` defaults to `/aiidkit/llm` (leave empty to serve at `/`). Authentication is delegated to the reverse proxy.
 
 3. **Build & start the isolated container**:
    ```bash
    docker compose up -d --build
    docker compose ps
-   curl -fsS http://127.0.0.1:5000/api/health
+   curl -fsS http://127.0.0.1:5000/aiidkit/llm/api/health
    ```
