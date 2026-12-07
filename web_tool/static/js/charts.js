@@ -97,13 +97,16 @@ window.AIIDKIT_CHARTS = (() => {
     }
     if (mode === 'imminence') {
       const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-      const startColor = isLight ? [200, 200, 200] : [120, 130, 150];
-      const endColor = [255, 71, 87];
-      const imminence = d.event_imminence || 0.0;
-      const r = Math.round(startColor[0] + (endColor[0] - startColor[0]) * imminence);
-      const g = Math.round(startColor[1] + (endColor[1] - startColor[1]) * imminence);
-      const b = Math.round(startColor[2] + (endColor[2] - startColor[2]) * imminence);
-      return `rgb(${r},${g},${b})`;
+      const gray = isLight ? [196, 200, 208] : [110, 120, 140];
+      const amber = [255, 168, 38];
+      const red = [255, 59, 68];
+      const v = Math.max(0, Math.min(1, d.event_imminence || 0.0));
+      if (v <= 0.45) {
+        const u = v / 0.45;
+        return `rgb(${Math.round(gray[0] + (amber[0] - gray[0]) * u)},${Math.round(gray[1] + (amber[1] - gray[1]) * u)},${Math.round(gray[2] + (amber[2] - gray[2]) * u)})`;
+      }
+      const u = (v - 0.45) / 0.55;
+      return `rgb(${Math.round(amber[0] + (red[0] - amber[0]) * u)},${Math.round(amber[1] + (red[1] - amber[1]) * u)},${Math.round(amber[2] + (red[2] - amber[2]) * u)})`;
     }
     return d.cluster_color || '#888';
   }

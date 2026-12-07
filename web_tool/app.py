@@ -786,7 +786,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v19_teav_exp_decay",
+        "version": "v20_imminence_scale",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
@@ -894,13 +894,17 @@ def _load_or_build_domain_from_embeddings(
                         for idx_h, h in enumerate(t_horizons)
                     }
                     event_info = []
+                    max_h = float(max(t_horizons)) if t_horizons else 90.0
+                    first_mid = float(t_horizons[0]) / 2.0 if t_horizons else 15.0
+                    imminence_tau = max(30.0, max_h * 0.45)
                     for row_i in range(n_pts):
                         prev_h = 0
                         ev_tuple = (None, 0.0)
                         for idx_h, h in enumerate(t_horizons):
                             if int(lbl_mat[row_i, cols[idx_h]]) == 1:
                                 d_ev = int((prev_h + h) / 2)
-                                ev_tuple = (d_ev, float(np.exp(-d_ev / 365.0)))
+                                imm = float(np.exp(-max(0.0, d_ev - first_mid) / imminence_tau))
+                                ev_tuple = (d_ev, imm)
                                 break
                             prev_h = h
                         event_info.append(ev_tuple)

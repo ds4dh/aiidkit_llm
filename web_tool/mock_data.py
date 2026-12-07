@@ -153,29 +153,15 @@ def build_clinical_narrative(
 ) -> str:
     """Builds an outcome-aware, multi-horizon clinical summary sentence."""
     meta = get_task_meta(task_key)
-    clinical_noun = meta["clinical_noun"]
     score_noun = "infection score" if meta["is_infection"] else "risk score"
     h_lbl = format_horizon_label(selected_horizon, style="long")
     sel_s = int(round(risk_scores.get(f"{selected_horizon}d", 0.0) * 100))
     sel_c = float(calibrated_risks.get(f"{selected_horizon}d", 0.0)) * 100.0
 
-    other_hs = [h for h in horizons if h != selected_horizon]
-    ref_hs = [other_hs[0], other_hs[-1]] if len(other_hs) >= 2 else other_hs
-    ref_parts = [
-        f"{format_horizon_label(oh, style='short')} {int(round(risk_scores.get(f'{oh}d', 0.0) * 100))}/100 "
-        f"({calibrated_risks.get(f'{oh}d', 0.0) * 100.0:.1f}%)"
-        for oh in ref_hs
-    ]
-    ref_sentence = (
-        f" Reference trajectories span {' to '.join(ref_parts)} across the prediction window."
-        if ref_parts
-        else ""
-    )
     return (
         f"At the {h_lbl} horizon, the patient's {score_noun} for {task_label} is "
         f"{sel_s}/100 (calibrated probability: {sel_c:.1f}%), placing them in the "
-        f"'{cluster_name}' subgroup.{ref_sentence} Overall, the patient is stratified as "
-        f"{cluster_name} for post-transplant {clinical_noun}."
+        f"'{cluster_name}' subgroup relative to the reference cohort."
     )
 
 

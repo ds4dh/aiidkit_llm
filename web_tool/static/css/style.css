@@ -1189,6 +1189,9 @@ html[data-theme="dark"] .tab-btn.active {
   color: var(--text);
   line-height: 1.55;
   padding: 10px 14px;
+  min-height: 54px;
+  display: flex;
+  align-items: center;
   background: var(--surface);
   border-radius: var(--radius-sm);
   border-left: 3px solid var(--accent);

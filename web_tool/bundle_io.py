@@ -455,7 +455,8 @@ def estimate_imminence_from_calibrated_probs(cal_probs_mat: np.ndarray, horizons
     h_arr = np.asarray(horizons, dtype=np.float64)
     prev_h = np.concatenate([[0.0], h_arr[:-1]])
     mid_days = 0.5 * (prev_h + h_arr)
-    time_weights = np.exp(-mid_days / 365.0)
+    imminence_tau = max(30.0, float(h_arr[-1]) * 0.45)
+    time_weights = np.exp(-np.maximum(0.0, mid_days - mid_days[0]) / imminence_tau)
 
     # Combine conditional timing urgency with overall cumulative horizon risk
     raw_imminence = (inc_p * time_weights[None, :]).sum(axis=1)
