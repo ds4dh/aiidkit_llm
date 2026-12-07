@@ -269,7 +269,7 @@ if not CONTENDER_MODELS:
     raise ValueError("--contender-models must contain at least one model.")
 
 MODEL_ENTRIES = {m: _registry_entry(m) for m in [PROPOSED_MODEL, *CONTENDER_MODELS]}
-MODEL_RUN_ID = re.sub(r"_(raw|bin)$", "", args.run_id.strip())
+MODEL_RUN_ID = re.sub(r"_(raw|bin)(_stcond)?$", "", args.run_id.strip())
 USE_CALIBRATED_PROBS = {m: e["calibrated"] for m, e in MODEL_ENTRIES.items()}
 THRESHOLD_SUBFOLDER = f"rec-{TARGET_RECALL_INPUT}"
 CALIB_SUBFOLDER = f"calib-{int(USE_CALIBRATED_PROBS[PROPOSED_MODEL])}"
@@ -1185,7 +1185,7 @@ def process(task, split, horizon, outdir):
                 pts_per_h = []
                 boots_per_h = []
                 for h, (sub_h, ts_h) in h_slices.items():
-                    val_win_h = _filter_clinical_window(h_data[h][0][PROPOSED_MODEL], lo, hi, task=task)
+                    val_win_h = _filter_clinical_window(per_h_data[h][0][PROPOSED_MODEL], lo, hi, task=task)
                     nb_pt = float(np.mean(val_win_h["y_true"] == 1)) if not val_win_h.empty else float(np.mean(sub_h["y_true"] == 1))
                     pts_h, b_h = _compute_slice_points_and_boots(sub_h, m, ts_h[m], counts_by_h[h][joint_valid_mask], nb_threshold=nb_pt)
                     pts_per_h.append(pts_h)
