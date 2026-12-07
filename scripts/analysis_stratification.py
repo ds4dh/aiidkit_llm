@@ -1265,7 +1265,9 @@ def main():
             raw_probs_val = 1 / (1 + np.exp(-res_val["logits"][:, target_idx]))
             val_m = y_val_true >= 0
             _, probs_ft = calibrate_array_pair(
-                raw_probs_val[val_m], y_val_true[val_m], raw_probs_test
+                y_val_true=y_val_true[val_m],
+                y_val_prob=raw_probs_val[val_m],
+                y_test_prob=raw_probs_test,
             )
             print("Post-hoc Platt calibration applied (matching evaluation pipeline).")
             plot_test_calibration_curve(
