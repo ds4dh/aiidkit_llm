@@ -227,6 +227,27 @@ MODEL_REGISTRY = {
         full="XGBoost",
         calibrated=True,
     ),
+    "logistic_regression_eng": dict(
+        path_template=f"classic_ml_engineered/{{split}}/logistic_regression/{{task}}/hrz({{horizon:04d}})_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="LR (eng)",
+        folder_tag="lr_eng",
+        full="Logistic regression (engineered)",
+        calibrated=True,
+    ),
+    "random_forest_eng": dict(
+        path_template=f"classic_ml_engineered/{{split}}/random_forest/{{task}}/hrz({{horizon:04d}})_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="RF (eng)",
+        folder_tag="rf_eng",
+        full="Random forest (engineered)",
+        calibrated=True,
+    ),
+    "xgboost_eng": dict(
+        path_template=f"classic_ml_engineered/{{split}}/xgboost/{{task}}/hrz({{horizon:04d}})_fut(random)_fuv({_DEFAULT_FUV_TAG})",
+        display="XGB (eng)",
+        folder_tag="xgb_eng",
+        full="XGBoost (engineered)",
+        calibrated=True,
+    ),
 }
 
 
@@ -234,6 +255,9 @@ _MODEL_ALIASES = {
     "lr": "logistic_regression",
     "rf": "random_forest",
     "xgb": "xgboost",
+    "lr_eng": "logistic_regression_eng",
+    "rf_eng": "random_forest_eng",
+    "xgb_eng": "xgboost_eng",
 }
 
 
