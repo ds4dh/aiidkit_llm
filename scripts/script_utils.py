@@ -314,13 +314,14 @@ def find_best_checkpoint_multitask(
         ):
             continue
         elif scope not in ("any", "pan", "unified", "domain") and run_dir.name != scope:
-            continue
+            if not (scope == "multitask_infections" and task_key in ("death", "graft_loss") and run_dir.name == task_key):
+                continue
         hrz_dirs = sorted(p for p in run_dir.iterdir() if p.is_dir() and pattern.search(p.name))
         fut_all_hrz = [p for p in hrz_dirs if "_fut(" not in p.name or "_fut(all)_" in p.name or "_fut(random)_" in p.name]
         for hrz_dir in (fut_all_hrz or hrz_dirs):
             meta = load_run_metadata(hrz_dir)
             tasks_in_run = meta.get("tasks", []) if meta else []
-            if scope == "domain" and task_key in ("death", "graft_loss") and tasks_in_run == [task_key]:
+            if scope in ("domain", "multitask_infections") and task_key in ("death", "graft_loss") and tasks_in_run == [task_key]:
                 pass
             elif len(tasks_in_run) <= 1 or task_key not in tasks_in_run:
                 continue

@@ -434,7 +434,7 @@ def _predictions_csv(model: str, split: str, task: str, dataset_split: str, hori
                     tasks_in_run = meta.get("tasks", [])
                     run_task_key = meta.get("task_key", meta_file.parent.parent.name)
                     is_standalone_category = (
-                        is_tf_multi and mt_scope == "domain" and task in ("death", "graft_loss") and tasks_in_run == [task]
+                        is_tf_multi and mt_scope in ("domain", "multitask_infections") and task in ("death", "graft_loss") and tasks_in_run == [task]
                     )
                     if is_tf_multi and len(tasks_in_run) <= 1 and not is_standalone_category:
                         continue
@@ -464,7 +464,7 @@ def _predictions_csv(model: str, split: str, task: str, dataset_split: str, hori
                         valid_cands.append(mt_cand)
                     elif mt_scope == "unified" and is_unified:
                         valid_cands.append(mt_cand)
-                    elif mt_scope == run_task_key:
+                    elif mt_scope == run_task_key or is_standalone_category:
                         valid_cands.append(mt_cand)
                     elif mt_scope == "domain" and not is_unified and not is_other_pan:
                         valid_cands.append(mt_cand)
