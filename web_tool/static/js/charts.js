@@ -385,6 +385,8 @@ window.AIIDKIT_CHARTS = (() => {
     const isLight = document.documentElement.getAttribute('data-theme') === 'light';
     const strokeColor = isLight ? '#475569' : '#ffffff';
     const isImminence = mode === 'imminence';
+    const isRisk = mode === 'risk';
+    const hasColorbar = isImminence || isRisk;
 
     let colorItems = [];
     if (mode === 'cluster') {
@@ -396,18 +398,13 @@ window.AIIDKIT_CHARTS = (() => {
         colorItems.push({ label: 'Medium risk', color: '#A78BFA' });
       }
       colorItems.push({ label: 'Low risk', color: '#3B82F6' });
-    } else if (mode === 'risk') {
-      colorItems = [
-        { label: 'High risk', color: '#FF4757' },
-        { label: 'Low risk', color: '#4F8EF7' },
-      ];
     }
 
     const hasObservedEvents = _umapData && _umapData.some(d => d.true_label === 1);
     const hasTraj = false;
-    const imminenceBarExtraH = isImminence ? (rowH * 1.65) : 0;
-    const numRows = (isImminence ? 1 : colorItems.length) + (hasObservedEvents ? 1 : 0) + 1 + (hasTraj ? 1 : 0);
-    const legHeight = imminenceBarExtraH + numRows * rowH + 8;
+    const barExtraH = hasColorbar ? (rowH * 1.4) : 0;
+    const numRows = (isImminence ? 1 : (isRisk ? 0 : colorItems.length)) + (hasObservedEvents ? 1 : 0) + 1 + (hasTraj ? 1 : 0);
+    const legHeight = barExtraH + numRows * rowH + 8;
 
     const lg = svg.append('g')
       .attr('class', 'umap-legend-group')
@@ -430,17 +427,23 @@ window.AIIDKIT_CHARTS = (() => {
     }
 
     let curY = 0;
-    if (isImminence) {
-      const gradId = 'umap-imminence-leg-grad';
+    if (hasColorbar) {
+      const gradId = isImminence ? 'umap-imminence-leg-grad' : 'umap-risk-leg-grad';
       const grayHex = isLight ? '#C4C8D0' : '#6E788C';
       const defs = lg.append('defs');
       const grad = defs.append('linearGradient')
         .attr('id', gradId)
         .attr('x1', '0%').attr('y1', '0%')
         .attr('x2', '100%').attr('y2', '0%');
-      grad.append('stop').attr('offset', '0%').attr('stop-color', grayHex);
-      grad.append('stop').attr('offset', '45%').attr('stop-color', '#FFA826');
-      grad.append('stop').attr('offset', '100%').attr('stop-color', '#FF3B44');
+      if (isImminence) {
+        grad.append('stop').attr('offset', '0%').attr('stop-color', grayHex);
+        grad.append('stop').attr('offset', '45%').attr('stop-color', '#FFA826');
+        grad.append('stop').attr('offset', '100%').attr('stop-color', '#FF3B44');
+      } else {
+        grad.append('stop').attr('offset', '0%').attr('stop-color', '#4F8EF7');
+        grad.append('stop').attr('offset', '50%').attr('stop-color', '#FFA502');
+        grad.append('stop').attr('offset', '100%').attr('stop-color', '#FF4757');
+      }
 
       const barX = 4;
       const barW = legW - 16;
@@ -451,31 +454,33 @@ window.AIIDKIT_CHARTS = (() => {
         .attr('rx', 4)
         .attr('fill', `url(#${gradId})`);
 
-      const subFontPx = Math.max(8.5, legFontPx - 1.5);
+      const lblY = 16 + legFontPx * 0.55;
       lg.append('text')
-        .attr('x', barX).attr('y', 16 + subFontPx * 0.5)
+        .attr('x', barX).attr('y', lblY)
         .attr('text-anchor', 'start')
         .attr('fill', 'var(--legend-text)')
-        .attr('font-size', `${subFontPx}px`)
+        .attr('font-size', `${legFontPx}px`)
         .attr('font-family', "'Inter',sans-serif")
-        .text('Later');
+        .text(isImminence ? 'Later' : 'Low');
       lg.append('text')
-        .attr('x', barX + barW).attr('y', 16 + subFontPx * 0.5)
+        .attr('x', barX + barW).attr('y', lblY)
         .attr('text-anchor', 'end')
         .attr('fill', 'var(--legend-text)')
-        .attr('font-size', `${subFontPx}px`)
+        .attr('font-size', `${legFontPx}px`)
         .attr('font-family', "'Inter',sans-serif")
-        .text('Imminent');
+        .text(isImminence ? 'Imminent' : 'High');
 
-      curY = imminenceBarExtraH;
+      curY = barExtraH;
 
-      // Small uncircled gray dot = No event
-      const noEvRow = lg.append('g').attr('transform', `translate(0,${curY})`);
-      noEvRow.append('circle')
-        .attr('cx', symX).attr('cy', cy).attr('r', Math.max(2.6, legDotR * 0.78))
-        .attr('fill', grayHex).attr('opacity', 0.85);
-      _legText(noEvRow, 'No event');
-      curY += rowH;
+      if (isImminence) {
+        // Small uncircled gray dot = No event
+        const noEvRow = lg.append('g').attr('transform', `translate(0,${curY})`);
+        noEvRow.append('circle')
+          .attr('cx', symX).attr('cy', cy).attr('r', Math.max(2.6, legDotR * 0.78))
+          .attr('fill', grayHex).attr('opacity', 0.85);
+        _legText(noEvRow, 'No event');
+        curY += rowH;
+      }
     } else {
       colorItems.forEach((e, i) => {
         const g = lg.append('g').attr('transform', `translate(0,${i * rowH})`);
