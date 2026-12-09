@@ -51,6 +51,7 @@ from bundle_io import (
     pool_model_embeddings,
     estimate_imminence_from_calibrated_probs,
     load_bin_intervals_json,
+    load_cohort_dte_npz,
     load_cohort_embeddings_npz,
     load_platt_params_json,
     load_vocab_json,
@@ -777,6 +778,7 @@ def _load_or_build_domain_from_embeddings(
     embs_by_fup: dict[int, np.ndarray],
     labels_mat_by_fup: dict[int, np.ndarray],
     anon_ids_by_fup: dict[int, np.ndarray] | None = None,
+    dte_by_fup: dict[int, np.ndarray] | None = None,
 ):
     import umap
 
@@ -787,7 +789,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v20_imminence_scale",
+        "version": "v21_full_horizon_imminence",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
@@ -884,8 +886,9 @@ def _load_or_build_domain_from_embeddings(
         n_pts = int(embs.shape[0])
         fup_task_outcomes = {}
         lbl_mat = labels_mat_by_fup.get(fup)
+        dte_mat = (dte_by_fup or {}).get(fup)
         if lbl_mat is not None and lbl_mat.shape[0] == n_pts:
-            for t_info in dom["tasks_meta"]:
+            for t_idx, t_info in enumerate(dom["tasks_meta"]):
                 t_key = t_info["key"]
                 cols = dom["task_cols_map"][t_key]
                 t_horizons = dom["task_horizons_map"][t_key]
@@ -895,20 +898,36 @@ def _load_or_build_domain_from_embeddings(
                         for idx_h, h in enumerate(t_horizons)
                     }
                     event_info = []
-                    max_h = float(max(t_horizons)) if t_horizons else 90.0
-                    first_mid = float(t_horizons[0]) / 2.0 if t_horizons else 15.0
-                    imminence_tau = max(30.0, max_h * 0.45)
-                    for row_i in range(n_pts):
-                        prev_h = 0
-                        ev_tuple = (None, 0.0)
-                        for idx_h, h in enumerate(t_horizons):
-                            if int(lbl_mat[row_i, cols[idx_h]]) == 1:
-                                d_ev = int((prev_h + h) / 2)
-                                imm = float(np.exp(-max(0.0, d_ev - first_mid) / imminence_tau))
-                                ev_tuple = (d_ev, imm)
-                                break
-                            prev_h = h
-                        event_info.append(ev_tuple)
+                    has_full_dte = (
+                        dte_mat is not None
+                        and dte_mat.shape[0] == n_pts
+                        and t_idx < dte_mat.shape[1]
+                    )
+                    if has_full_dte:
+                        # Full 10-year time-to-event imminence (tau=365d):
+                        # <=30d -> 1.00 (red), 90d -> 0.85, 1y -> 0.50 (amber), 2y -> 0.24, 5y+ -> ~0 (gray)
+                        for row_i in range(n_pts):
+                            d_ev = int(dte_mat[row_i, t_idx])
+                            if d_ev >= 0:
+                                imm = float(np.exp(-max(0.0, d_ev - 15.0) / 365.0))
+                                event_info.append((d_ev, imm))
+                            else:
+                                event_info.append((None, 0.0))
+                    else:
+                        max_h = float(max(t_horizons)) if t_horizons else 90.0
+                        first_mid = float(t_horizons[0]) / 2.0 if t_horizons else 15.0
+                        imminence_tau = max(30.0, max_h * 0.45)
+                        for row_i in range(n_pts):
+                            prev_h = 0
+                            ev_tuple = (None, 0.0)
+                            for idx_h, h in enumerate(t_horizons):
+                                if int(lbl_mat[row_i, cols[idx_h]]) == 1:
+                                    d_ev = int((prev_h + h) / 2)
+                                    imm = float(np.exp(-max(0.0, d_ev - first_mid) / imminence_tau))
+                                    ev_tuple = (d_ev, imm)
+                                    break
+                                prev_h = h
+                            event_info.append(ev_tuple)
                     fup_task_outcomes[t_key] = {"event_info": event_info, "labels_by_h": labels_by_h}
 
         anon_arr = (anon_ids_by_fup or {}).get(fup)
@@ -1096,13 +1115,15 @@ def _initialize_all_domains(paths: dict):
         if is_bundle:
             dom["platt_params_by_col"] = load_platt_params_json(Path(dom["platt_path"]))
             embs_by_fup, labels_by_fup, anon_ids_by_fup = load_cohort_embeddings_npz(Path(dom["embeddings_path"]))
+            dte_by_fup = load_cohort_dte_npz(Path(dom["embeddings_path"]))
         else:
             platt_map, embs_by_fup, labels_by_fup = _extract_raw_domain_embeddings_and_platt(dom, Path(paths["data_dir"]))
             dom["platt_params_by_col"] = platt_map
             anon_ids_by_fup = {}
+            dte_by_fup = {}
 
         _DOMAINS[d_key] = dom
-        _load_or_build_domain_from_embeddings(dom, embs_by_fup, labels_by_fup, anon_ids_by_fup)
+        _load_or_build_domain_from_embeddings(dom, embs_by_fup, labels_by_fup, anon_ids_by_fup, dte_by_fup)
         all_fups_union.update(dom["cohort_cache"].keys())
 
         for t_info in dom["tasks_meta"]:

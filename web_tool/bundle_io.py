@@ -239,6 +239,19 @@ def load_cohort_embeddings_npz(path: Path) -> tuple[dict[int, np.ndarray], dict[
     return by_fup, labels_by_fup, anon_ids_by_fup
 
 
+def load_cohort_dte_npz(path: Path) -> dict[int, np.ndarray]:
+    """Load optional full-horizon `(N, T)` days-to-event matrices (`-1` = no event within 10y)."""
+    dte_by_fup: dict[int, np.ndarray] = {}
+    with np.load(path, allow_pickle=False) as archive:
+        for key in sorted(archive.files):
+            if key.startswith("dte_"):
+                fup = int(key[len("dte_") :])
+                arr = np.asarray(archive[key], dtype=np.int16)
+                if arr.ndim == 2:
+                    dte_by_fup[fup] = arr
+    return dte_by_fup
+
+
 def normalize_numerical_value(
     f_val: float,
     lefts: np.ndarray,

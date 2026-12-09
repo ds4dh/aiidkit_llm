@@ -361,6 +361,9 @@ def _pretokenize_fup_splits_once(
     return val_map, test_map
 
 
+_ALL_IMMINENCE_HORIZONS: tuple[int, ...] = (30, 60, 90, 180, 360, 720, 1080, 1800, 3600)
+
+
 def _export_single_domain_on_device(
     *,
     d_key: str,
@@ -501,7 +504,8 @@ def _export_single_domain_on_device(
                 intercept = float(np.log(p_bar / (1.0 - p_bar)) - np.mean(x_col))
             platt_params[j] = (slope, intercept)
 
-    # 2. Extract common-trunk embeddings + horizon label matrices across all 13 test FUPs (CSPRNG-permuted!)
+    # 2. Extract common-trunk embeddings + horizon label matrices + full-horizon days-to-event (CSPRNG-permuted!)
+    domain_tasks = list(clean_run_meta.get("tasks") or [])
     npz_arrays = {}
     patients_per_fup = {}
     for fup, t_entry in sorted(test_map.items()):
@@ -512,10 +516,23 @@ def _export_single_domain_on_device(
             if lk in t_entry["labels_by_col"]:
                 t_lbl[:, j] = t_entry["labels_by_col"][lk]
 
+        t_dte = np.full((n_r, len(domain_tasks)), -1, dtype=np.int16)
+        for ti, t_key in enumerate(domain_tasks):
+            prev_h = 0
+            for h in _ALL_IMMINENCE_HORIZONS:
+                lk_h = f"label_{t_key}_{int(h):04d}d"
+                col_arr = t_entry["labels_by_col"].get(lk_h)
+                if col_arr is not None:
+                    newly_pos = (t_dte[:, ti] < 0) & (col_arr == 1)
+                    if np.any(newly_pos):
+                        t_dte[newly_pos, ti] = int((prev_h + int(h)) // 2)
+                prev_h = int(h)
+
         rng = np.random.default_rng(secrets.randbits(64))
         perm = rng.permutation(n_r)
         npz_arrays[f"fup_{int(fup):04d}"] = np.ascontiguousarray(embs[perm], dtype=np.float16)
         npz_arrays[f"labels_{int(fup):04d}"] = np.ascontiguousarray(t_lbl[perm], dtype=np.int8)
+        npz_arrays[f"dte_{int(fup):04d}"] = np.ascontiguousarray(t_dte[perm], dtype=np.int16)
         npz_arrays[f"anon_ids_{int(fup):04d}"] = np.ascontiguousarray(t_entry["anon_slots"][perm].reshape(-1, 1), dtype=np.int16)
         patients_per_fup[str(fup)] = int(n_r)
 
@@ -594,6 +611,9 @@ def export_bundle(
             cm["label_keys"] = lks
         cleaned_metas[d_key] = cm
         all_label_keys_set.update(lks)
+        for t_key in cm.get("tasks", []):
+            for h in _ALL_IMMINENCE_HORIZONS:
+                all_label_keys_set.add(f"label_{t_key}_{int(h):04d}d")
 
     any_static_cond = any(detect_static_conditioning(cm) for cm in cleaned_metas.values())
     val_fups = [0, 30, 60, 90, 120, 150, 180, 240, 300, 360]
