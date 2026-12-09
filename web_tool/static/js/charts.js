@@ -384,6 +384,7 @@ window.AIIDKIT_CHARTS = (() => {
 
     const isLight = document.documentElement.getAttribute('data-theme') === 'light';
     const strokeColor = isLight ? '#475569' : '#ffffff';
+    const isImminence = mode === 'imminence';
 
     let colorItems = [];
     if (mode === 'cluster') {
@@ -400,18 +401,13 @@ window.AIIDKIT_CHARTS = (() => {
         { label: 'High risk', color: '#FF4757' },
         { label: 'Low risk', color: '#4F8EF7' },
       ];
-    } else if (mode === 'imminence') {
-      const hasGroundTruth = _umapData && _umapData.some(d => d.days_to_event != null);
-      colorItems = [
-        { label: hasGroundTruth ? 'Close' : 'High urgency', color: '#FF4757' },
-        { label: hasGroundTruth ? 'Distant/No' : 'Low urgency', color: '#7C8DB5' },
-      ];
     }
 
     const hasObservedEvents = _umapData && _umapData.some(d => d.true_label === 1);
     const hasTraj = false;
-    const numRows = colorItems.length + (hasObservedEvents ? 1 : 0) + 1 + (hasTraj ? 1 : 0);
-    const legHeight = numRows * rowH + 8;
+    const imminenceBarExtraH = isImminence ? (rowH * 1.65) : 0;
+    const numRows = (isImminence ? 1 : colorItems.length) + (hasObservedEvents ? 1 : 0) + 1 + (hasTraj ? 1 : 0);
+    const legHeight = imminenceBarExtraH + numRows * rowH + 8;
 
     const lg = svg.append('g')
       .attr('class', 'umap-legend-group')
@@ -433,31 +429,80 @@ window.AIIDKIT_CHARTS = (() => {
         .text(label);
     }
 
-    colorItems.forEach((e, i) => {
-      const g = lg.append('g').attr('transform', `translate(0,${i * rowH})`);
-      g.append('circle')
-        .attr('cx', symX).attr('cy', cy).attr('r', legDotR)
-        .attr('fill', e.color).attr('opacity', 0.85);
-      _legText(g, e.label);
-    });
+    let curY = 0;
+    if (isImminence) {
+      const gradId = 'umap-imminence-leg-grad';
+      const grayHex = isLight ? '#C4C8D0' : '#6E788C';
+      const defs = lg.append('defs');
+      const grad = defs.append('linearGradient')
+        .attr('id', gradId)
+        .attr('x1', '0%').attr('y1', '0%')
+        .attr('x2', '100%').attr('y2', '0%');
+      grad.append('stop').attr('offset', '0%').attr('stop-color', grayHex);
+      grad.append('stop').attr('offset', '45%').attr('stop-color', '#FFA826');
+      grad.append('stop').attr('offset', '100%').attr('stop-color', '#FF3B44');
 
-    let nextRowIdx = colorItems.length;
+      const barX = 4;
+      const barW = legW - 16;
+      const barH = 8;
+      lg.append('rect')
+        .attr('x', barX).attr('y', 4)
+        .attr('width', barW).attr('height', barH)
+        .attr('rx', 4)
+        .attr('fill', `url(#${gradId})`);
+
+      const subFontPx = Math.max(8.5, legFontPx - 1.5);
+      lg.append('text')
+        .attr('x', barX).attr('y', 16 + subFontPx * 0.5)
+        .attr('text-anchor', 'start')
+        .attr('fill', 'var(--legend-text)')
+        .attr('font-size', `${subFontPx}px`)
+        .attr('font-family', "'Inter',sans-serif")
+        .text('Later');
+      lg.append('text')
+        .attr('x', barX + barW).attr('y', 16 + subFontPx * 0.5)
+        .attr('text-anchor', 'end')
+        .attr('fill', 'var(--legend-text)')
+        .attr('font-size', `${subFontPx}px`)
+        .attr('font-family', "'Inter',sans-serif")
+        .text('Imminent');
+
+      curY = imminenceBarExtraH;
+
+      // Small uncircled gray dot = No event
+      const noEvRow = lg.append('g').attr('transform', `translate(0,${curY})`);
+      noEvRow.append('circle')
+        .attr('cx', symX).attr('cy', cy).attr('r', Math.max(2.6, legDotR * 0.78))
+        .attr('fill', grayHex).attr('opacity', 0.85);
+      _legText(noEvRow, 'No event');
+      curY += rowH;
+    } else {
+      colorItems.forEach((e, i) => {
+        const g = lg.append('g').attr('transform', `translate(0,${i * rowH})`);
+        g.append('circle')
+          .attr('cx', symX).attr('cy', cy).attr('r', legDotR)
+          .attr('fill', e.color).attr('opacity', 0.85);
+        _legText(g, e.label);
+      });
+      curY = colorItems.length * rowH;
+    }
+
     if (hasObservedEvents) {
-      const evRow = lg.append('g').attr('transform', `translate(0,${nextRowIdx * rowH})`);
+      const evRow = lg.append('g').attr('transform', `translate(0,${curY})`);
       evRow.append('circle')
         .attr('cx', symX).attr('cy', cy).attr('r', legDotR)
         .attr('fill', '#7C8DB5').attr('opacity', 0.65)
         .attr('stroke', strokeColor).attr('stroke-width', 1.8);
       _legText(evRow, 'Event observed');
-      nextRowIdx += 1;
+      curY += rowH;
     }
 
-    const stRow = lg.append('g').attr('transform', `translate(0,${nextRowIdx * rowH})`);
+    const stRow = lg.append('g').attr('transform', `translate(0,${curY})`);
     stRow.append('path')
       .attr('d', _starPath(symX, cy, legStarOuter, legStarInner, 5))
       .attr('fill', '#FFD700').attr('stroke', 'none');
     _legText(stRow, 'Active stage');
-    nextRowIdx += 1;
+    curY += rowH;
 
     if (hasTraj) {
       const trRow = lg.append('g').attr('transform', `translate(0,${nextRowIdx * rowH})`);
