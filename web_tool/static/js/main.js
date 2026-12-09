@@ -234,6 +234,7 @@ window.AIIDKIT = (() => {
   const _URLS = window.AIIDKIT_URLS || {};
   const fetchConfig = () => _fetch(_URLS.config || 'api/config');
 
+  const _cohortInFlight = {};
   const fetchCohort = async (fup, domainKey = null) => {
     const targetFup = fup != null ? fup : 30;
     const dom = domainKey || _getTaskDomain(state.selectedTask);
@@ -243,10 +244,22 @@ window.AIIDKIT = (() => {
     if (state.cohortsByDomain[dom][targetFup]) {
       return state.cohortsByDomain[dom][targetFup];
     }
+    const flightKey = `${dom}:${targetFup}`;
+    if (_cohortInFlight[flightKey]) {
+      return _cohortInFlight[flightKey];
+    }
     const cohortUrl = _URLS.cohort || 'api/cohort';
-    const c = await _fetch(`${cohortUrl}?fup=${targetFup}&domain=${encodeURIComponent(dom)}`);
-    state.cohortsByDomain[dom][targetFup] = c;
-    return c;
+    _cohortInFlight[flightKey] = _fetch(`${cohortUrl}?fup=${targetFup}&domain=${encodeURIComponent(dom)}`)
+      .then((c) => {
+        state.cohortsByDomain[dom][targetFup] = c;
+        delete _cohortInFlight[flightKey];
+        return c;
+      })
+      .catch((err) => {
+        delete _cohortInFlight[flightKey];
+        throw err;
+      });
+    return _cohortInFlight[flightKey];
   };
 
   function submitPrediction(events, horizon, fup, task, maxFup, background = false) {
@@ -1153,7 +1166,6 @@ window.AIIDKIT = (() => {
   // ================================================================
 
   async function init() {
-    showLoading('Loading…');
     try {
       _initTheme();
       state.config = await fetchConfig();
@@ -1191,13 +1203,13 @@ window.AIIDKIT = (() => {
       renderHorizonCards();
       state.selectedFup = state.config.default_fup || 30;
       window.AIIDKIT_FORM?.initForm?.(state.config.vocabulary);
-      await fetchCohort(state.selectedFup, _getTaskDomain(state.selectedTask));
 
       _setupListeners();
       updateRiskScoreCards(null, null, state.selectedHorizon);
-      hideLoading();
+
+      // Prefetch default cohort silently in the background (non-blocking)
+      fetchCohort(state.selectedFup, _getTaskDomain(state.selectedTask)).catch(() => {});
     } catch (err) {
-      hideLoading();
       showToast(`Startup error: ${err.message}`, 'error');
       console.error('[AIIDKIT] Init error:', err);
     }

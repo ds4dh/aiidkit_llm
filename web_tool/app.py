@@ -18,6 +18,7 @@ from collections import OrderedDict, defaultdict
 import contextlib
 import csv
 import gc
+import gzip
 import hashlib
 import json
 import os
@@ -1645,6 +1646,18 @@ def _add_security_headers(resp):
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     if request.path.startswith(f"{URL_PREFIX}/api/") or request.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
+        if (
+            resp.status_code == 200
+            and not resp.direct_passthrough
+            and "Content-Encoding" not in resp.headers
+            and "gzip" in request.headers.get("Accept-Encoding", "")
+        ):
+            raw = resp.get_data()
+            if len(raw) > 4096:
+                resp.set_data(gzip.compress(raw, compresslevel=4))
+                resp.headers["Content-Encoding"] = "gzip"
+                resp.headers["Vary"] = "Accept-Encoding"
+                resp.headers["Content-Length"] = str(len(resp.get_data()))
     return resp
 
 
