@@ -41,7 +41,7 @@ window.AIIDKIT = (() => {
     fupSteps:                [],
     maxFup:                  0,
     patientMaxDay:           0,
-    showTrajectory:          true,
+    showTrajectory:          false,
     bgFetchToken:            0,
     selectedTask:            'infection_bacteria',
     selectedHorizon:         90,

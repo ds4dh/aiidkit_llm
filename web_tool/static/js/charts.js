@@ -80,7 +80,7 @@ window.AIIDKIT_CHARTS = (() => {
   let _lastPatientCoords = null;
   let _lastTrajectory = null;
   let _lastSelectedFup = null;
-  let _showTrajectory = true;
+  let _showTrajectory = false;
   let _onSelectFupCb = null;
 
   function _computeDotFill(d, mode) {
@@ -409,7 +409,7 @@ window.AIIDKIT_CHARTS = (() => {
     }
 
     const hasObservedEvents = _umapData && _umapData.some(d => d.true_label === 1);
-    const hasTraj = _showTrajectory && Array.isArray(_lastTrajectory) && _lastTrajectory.length > 1;
+    const hasTraj = false;
     const numRows = colorItems.length + (hasObservedEvents ? 1 : 0) + 1 + (hasTraj ? 1 : 0);
     const legHeight = numRows * rowH + 8;
 
@@ -566,9 +566,9 @@ window.AIIDKIT_CHARTS = (() => {
       tip = d3.select(container).append('div').attr('class', 'umap-tooltip');
     }
 
-    // 1. Draw smooth semi-transparent spline trajectory across past FUP landmarks (up to activeFup star)
-    const pastTraj = activeTraj.filter(pt => pt.fup <= activeFup);
-    if (_showTrajectory && pastTraj.length > 1) {
+    // Historical course-path trace disabled on UMAP (only current-FUP patient star is shown)
+    const pastTraj = [];
+    if (false && _showTrajectory && pastTraj.length > 1) {
       const trajG = _umapPatientG.append('g').attr('class', 'umap-trajectory-layer');
       const splineGen = d3.line()
         .x(d => sx(d.umap_x))
