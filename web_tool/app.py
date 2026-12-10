@@ -87,6 +87,7 @@ _CACHE_LOCK = threading.Lock()
 _PREDICTION_CACHE: OrderedDict = OrderedDict()
 _TRAJECTORY_CACHE: OrderedDict = OrderedDict()
 _IG_TASK_CACHE: OrderedDict = OrderedDict()
+_DASHBOARD_CACHE: dict | None = None
 _MOCK_COHORT_CACHE: dict[int, dict] = {}
 _USING_REAL_MODEL = False
 _EMBEDDINGS_ONLY_MODE = False
@@ -1875,6 +1876,223 @@ def api_cohort():
         import traceback
         traceback.print_exc()
         return jsonify({"error": f"Failed to load cohort: {exc}"}), 500
+
+
+# ---------------------------------------------------------------------------
+# Ward / Cohort Patient Repository (STCS-Ready Abstraction)
+# ---------------------------------------------------------------------------
+
+_DASHBOARD_COLUMNS = [
+    {"task": "infection_bacteria", "horizon": 90,   "label": "Bacteria",   "sublabel": "90d"},
+    {"task": "infection_virus",    "horizon": 90,   "label": "Virus",      "sublabel": "90d"},
+    {"task": "infection_fungi",    "horizon": 90,   "label": "Fungi",      "sublabel": "90d"},
+    {"task": "graft_loss",         "horizon": 1800, "label": "Graft Loss", "sublabel": "5y"},
+    {"task": "death",              "horizon": 1800, "label": "Death",      "sublabel": "5y"},
+]
+
+
+class SyntheticPatientRepository:
+    """Demo patient repository backed by `web_tool/synthetic_patients/`.
+
+    In a future hospital-intranet deployment, swap this class for an authorized
+    `STCSDatabaseRepository` implementing the same `list_patients()` and
+    `get_patient_events(patient_id)` interface — zero UI changes required.
+    """
+
+    source_name = "synthetic_demo"
+
+    def __init__(self, synthetic_dir: Path):
+        self.synthetic_dir = Path(synthetic_dir)
+
+    def list_patients(self) -> list[dict]:
+        manifest_path = self.synthetic_dir / "ward_manifest.json"
+        if manifest_path.exists():
+            try:
+                return json.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                print(f"[AIIDKIT] Failed reading ward_manifest.json: {exc}")
+        fallback = []
+        for idx, (pid, fname, prof) in enumerate([
+            ("SYN-001", "high_risk.csv", "High-risk synthetic profile"),
+            ("SYN-002", "low_risk.csv", "Low-risk synthetic profile"),
+        ]):
+            if (self.synthetic_dir / fname).exists():
+                fallback.append({"id": pid, "file": fname, "name": pid, "profile": prof, "age_band": "—", "sex": "—"})
+        return fallback
+
+    def get_patient_events(self, patient_id: str) -> tuple[dict | None, list[dict]]:
+        entry = next((p for p in self.list_patients() if p["id"] == patient_id), None)
+        if entry is None:
+            return None, []
+        fpath = self.synthetic_dir / entry["file"]
+        if not fpath.exists():
+            return entry, []
+        events = []
+        with open(fpath, mode="r", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                days_str = row.get("days_since_tpx")
+                entity = row.get("entity")
+                attribute = row.get("attribute")
+                val = row.get("value_binned") if row.get("value_binned") is not None else row.get("value")
+                if days_str is not None and entity and attribute and val is not None:
+                    try:
+                        days = float(days_str)
+                    except ValueError:
+                        days = 0.0
+                    events.append({
+                        "days_since_tpx": days,
+                        "entity": entity.strip(),
+                        "attribute": attribute.strip(),
+                        "value": str(val).strip(),
+                    })
+        events.sort(key=lambda e: float(e["days_since_tpx"]))
+        return entry, events
+
+
+_PATIENT_REPO = SyntheticPatientRepository(_WEB_DIR / "synthetic_patients")
+
+
+def _snap_fup_for_events(events: list[dict]) -> int:
+    max_day = max((float(e.get("days_since_tpx", 0.0)) for e in events), default=0.0)
+    avail = sorted(CONFIG.AVAILABLE_FUPS)
+    eligible = [f for f in avail if f <= max_day]
+    if eligible:
+        return int(eligible[-1])
+    return int(avail[0]) if avail else 30
+
+
+def _build_dashboard_payload() -> dict:
+    global _DASHBOARD_CACHE
+    with _CACHE_LOCK:
+        if _DASHBOARD_CACHE is not None:
+            return _DASHBOARD_CACHE
+
+    active_cols = [
+        c for c in _DASHBOARD_COLUMNS
+        if (not _USING_REAL_MODEL) or (c["task"] in _TASK_TO_DOMAIN)
+    ]
+    rows = []
+    for meta in _PATIENT_REPO.list_patients():
+        _, events = _PATIENT_REPO.get_patient_events(meta["id"])
+        if not events:
+            continue
+        latest_fup = _snap_fup_for_events(events)
+        outcomes = {}
+
+        if _USING_REAL_MODEL:
+            # Group requested columns by specialist domain so each domain runs only 1 forward pass
+            by_dom: dict[str, list[dict]] = defaultdict(list)
+            for col in active_cols:
+                d_key = _TASK_TO_DOMAIN.get(col["task"])
+                if d_key and d_key in _DOMAINS:
+                    by_dom[d_key].append(col)
+
+            for d_key, cols_in_dom in by_dom.items():
+                dom = _DOMAINS[d_key]
+                try:
+                    trajectory, logits_by_fup = _compute_domain_trajectory_real(d_key, events, [latest_fup])
+                    full_logits = logits_by_fup[latest_fup]
+                    traj_pt = trajectory[0] if trajectory else {}
+                except Exception as exc:
+                    print(f"[AIIDKIT] Dashboard scoring failed for {meta['id']} ({d_key}): {exc}")
+                    continue
+
+                for col in cols_in_dom:
+                    t_key = col["task"]
+                    h_req = int(col["horizon"])
+                    t_cols = dom["task_cols_map"].get(t_key, [])
+                    t_horizons = dom["task_horizons_map"].get(t_key, [])
+                    if not t_cols or not t_horizons:
+                        continue
+                    h_use = h_req if h_req in t_horizons else t_horizons[-1]
+                    h_idx = t_horizons.index(h_use)
+
+                    raw_t = np.asarray(full_logits[t_cols], dtype=np.float64)
+                    med = np.asarray(dom["logits_median_by_task"].get(t_key, np.zeros_like(raw_t)), dtype=np.float64)
+                    std = np.clip(np.asarray(dom["logits_std_by_task"].get(t_key, np.ones_like(raw_t)), dtype=np.float64), 1e-6, None)
+                    rel_score = float(expit((raw_t[h_idx] - med[h_idx]) / std[h_idx]))
+                    cal_mat = _apply_platt_matrix(raw_t.reshape(1, -1), t_cols, dom["platt_params_by_col"])
+                    cal_prob = float(cal_mat[0, h_idx])
+
+                    # Risk tier from trajectory cluster if available, else score thresholds
+                    t_traj = (traj_pt.get("tasks") or {}).get(t_key) or {}
+                    c_name = t_traj.get("cluster_name")
+                    c_color = t_traj.get("cluster_color")
+                    if not c_name:
+                        if rel_score >= 0.66:
+                            c_name, c_color = "High risk", "#FF4757"
+                        elif rel_score <= 0.33:
+                            c_name, c_color = "Low risk", "#3B82F6"
+                        else:
+                            c_name, c_color = "Medium risk", "#A78BFA"
+
+                    outcomes[t_key] = {
+                        "horizon": h_use,
+                        "score": round(rel_score, 4),
+                        "calibrated_risk": round(cal_prob, 4),
+                        "cluster_name": c_name,
+                        "cluster_color": c_color,
+                    }
+        else:
+            cohort_mock = _ensure_cohort_for_domain_fup("infections", latest_fup)
+            for col in active_cols:
+                t_key = col["task"]
+                h_use = int(col["horizon"])
+                mp = mock_predict(events, h_use, cohort_mock, task=t_key)
+                outcomes[t_key] = {
+                    "horizon": h_use,
+                    "score": round(float(mp.get("risk_score", 0.5)), 4),
+                    "calibrated_risk": round(float(mp.get("calibrated_risk", 0.1)), 4),
+                    "cluster_name": mp.get("cluster_name", "Medium risk"),
+                    "cluster_color": mp.get("cluster_color", "#A78BFA"),
+                }
+
+        max_score = max((v["score"] for v in outcomes.values()), default=0.0)
+        rows.append({
+            "id": meta["id"],
+            "name": meta.get("name", meta["id"]),
+            "profile": meta.get("profile", ""),
+            "age_band": meta.get("age_band", "—"),
+            "sex": meta.get("sex", "—"),
+            "latest_fup": latest_fup,
+            "n_events": len(events),
+            "max_score": round(max_score, 4),
+            "source": _PATIENT_REPO.source_name,
+            "outcomes": outcomes,
+        })
+
+    payload = {
+        "source": _PATIENT_REPO.source_name,
+        "columns": active_cols,
+        "patients": rows,
+    }
+    with _CACHE_LOCK:
+        _DASHBOARD_CACHE = payload
+    return payload
+
+
+@bp.route("/api/dashboard")
+def api_dashboard():
+    try:
+        return jsonify(_build_dashboard_payload())
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": f"Failed to build patient dashboard: {exc}"}), 500
+
+
+@bp.route("/api/dashboard/<patient_id>")
+def api_dashboard_patient(patient_id: str):
+    meta, events = _PATIENT_REPO.get_patient_events(patient_id)
+    if meta is None or not events:
+        return jsonify({"error": f"Patient '{patient_id}' not found"}), 404
+    return jsonify({
+        "id": meta["id"],
+        "name": meta.get("name", meta["id"]),
+        "profile": meta.get("profile", ""),
+        "latest_fup": _snap_fup_for_events(events),
+        "events": events,
+    })
 
 
 @bp.route("/api/examples/<example_type>")

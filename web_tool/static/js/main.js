@@ -1159,6 +1159,202 @@ window.AIIDKIT = (() => {
         await window.AIIDKIT_FORM?.loadExample?.(type);
       });
     });
+
+    // Ward Dashboard <-> Detailed View switcher
+    document.getElementById('view-tab-dashboard')?.addEventListener('click', () => switchAppView('dashboard'));
+    document.getElementById('view-tab-detail')?.addEventListener('click', () => switchAppView('detail'));
+    document.getElementById('ward-custom-patient-btn')?.addEventListener('click', () => {
+      clearPredictionResults();
+      window.AIIDKIT_FORM?.clearForm?.();
+      switchAppView('detail');
+    });
+    document.getElementById('ward-search-input')?.addEventListener('input', (ev) => {
+      _wardState.query = (ev.target.value || '').trim().toLowerCase();
+      renderWardDashboardTable();
+    });
+  }
+
+  // ================================================================
+  // WARD / PATIENT DASHBOARD VIEW
+  // ================================================================
+
+  const _wardState = {
+    view: 'dashboard',
+    data: null,
+    sortKey: 'max_score',
+    sortDir: 'desc',
+    query: '',
+  };
+
+  function switchAppView(view) {
+    _wardState.view = view === 'detail' ? 'detail' : 'dashboard';
+    const dashEl = document.getElementById('ward-dashboard-view');
+    const detailEl = document.getElementById('detail-main-view');
+    const tabDash = document.getElementById('view-tab-dashboard');
+    const tabDetail = document.getElementById('view-tab-detail');
+    if (_wardState.view === 'dashboard') {
+      dashEl?.classList.remove('hidden');
+      detailEl?.classList.add('hidden');
+      tabDash?.classList.add('active');
+      tabDetail?.classList.remove('active');
+      if (!_wardState.data) {
+        loadWardDashboard();
+      }
+    } else {
+      dashEl?.classList.add('hidden');
+      detailEl?.classList.remove('hidden');
+      tabDash?.classList.remove('active');
+      tabDetail?.classList.add('active');
+    }
+  }
+
+  async function loadWardDashboard() {
+    const tbody = document.getElementById('ward-table-body');
+    try {
+      const dashUrl = _URLS.dashboard || 'api/dashboard';
+      const data = await _fetch(dashUrl);
+      _wardState.data = data;
+      renderWardDashboardTable();
+    } catch (err) {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="8" class="ward-loading-cell">Could not load patient dashboard: ${_escHtml(err.message)}</td></tr>`;
+      }
+    }
+  }
+
+  function _tierClass(clusterName, score) {
+    const c = (clusterName || '').toLowerCase();
+    if (c.includes('high') || score >= 0.66) return 'tier-high';
+    if (c.includes('low') || score <= 0.33) return 'tier-low';
+    return 'tier-med';
+  }
+
+  function renderWardDashboardTable() {
+    const thead = document.getElementById('ward-table-head');
+    const tbody = document.getElementById('ward-table-body');
+    if (!thead || !tbody || !_wardState.data) return;
+
+    const cols = _wardState.data.columns || [];
+    const arrow = (key) => (_wardState.sortKey === key ? (_wardState.sortDir === 'desc' ? ' ↓' : ' ↑') : '');
+
+    thead.innerHTML = `<tr>
+      <th class="sortable" data-sort="id">Patient${arrow('id')}</th>
+      <th class="sortable" data-sort="latest_fup">Stage${arrow('latest_fup')}</th>
+      ${cols.map(c => `<th class="sortable outcome-col" data-sort="outcome:${_escHtml(c.task)}">${_escHtml(c.label)}${arrow('outcome:' + c.task)}<span class="ward-col-sub">${_escHtml(c.sublabel)}</span></th>`).join('')}
+      <th style="text-align:right;">Detail</th>
+    </tr>`;
+
+    thead.querySelectorAll('th.sortable').forEach(th => {
+      th.addEventListener('click', () => {
+        const key = th.dataset.sort;
+        if (_wardState.sortKey === key) {
+          _wardState.sortDir = _wardState.sortDir === 'desc' ? 'asc' : 'desc';
+        } else {
+          _wardState.sortKey = key;
+          _wardState.sortDir = (key === 'id') ? 'asc' : 'desc';
+        }
+        renderWardDashboardTable();
+      });
+    });
+
+    const q = _wardState.query;
+    let rows = (_wardState.data.patients || []).filter(p => {
+      if (!q) return true;
+      return (p.id || '').toLowerCase().includes(q)
+        || (p.name || '').toLowerCase().includes(q)
+        || (p.profile || '').toLowerCase().includes(q);
+    });
+
+    const dir = _wardState.sortDir === 'desc' ? -1 : 1;
+    rows = rows.slice().sort((a, b) => {
+      const sk = _wardState.sortKey;
+      if (sk === 'id') return dir * String(a.id).localeCompare(String(b.id));
+      if (sk === 'latest_fup') return dir * ((a.latest_fup || 0) - (b.latest_fup || 0));
+      if (sk.startsWith('outcome:')) {
+        const tk = sk.slice('outcome:'.length);
+        const va = a.outcomes?.[tk]?.score ?? -1;
+        const vb = b.outcomes?.[tk]?.score ?? -1;
+        return dir * (va - vb);
+      }
+      return dir * ((a.max_score || 0) - (b.max_score || 0));
+    });
+
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="${cols.length + 3}" class="ward-loading-cell">No matching patients.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows.map(p => {
+      const cells = cols.map(c => {
+        const o = p.outcomes?.[c.task];
+        if (!o) return '<td class="ward-outcome-cell">—</td>';
+        const pct = (o.calibrated_risk * 100).toFixed(1) + '%';
+        const score = Math.round(o.score * 100);
+        const cls = _tierClass(o.cluster_name, o.score);
+        return `<td class="ward-outcome-cell" data-task="${_escHtml(c.task)}" data-horizon="${o.horizon}">
+          <span class="ward-risk-pill ${cls}" title="${_escHtml(c.label)} (${_escHtml(c.sublabel)}): ${pct} calibrated risk · score ${score}/100 (${_escHtml(o.cluster_name)})">
+            <span class="pill-pct">${pct}</span>
+            <span class="pill-score">${score}/100</span>
+          </span>
+        </td>`;
+      }).join('');
+
+      return `<tr data-patient-id="${_escHtml(p.id)}">
+        <td>
+          <div class="ward-patient-id">${_escHtml(p.name)}</div>
+          <div class="ward-patient-profile">${_escHtml(p.profile)} · ${p.n_events} events</div>
+        </td>
+        <td><span class="ward-stage-badge">Day ${p.latest_fup}</span></td>
+        ${cells}
+        <td style="text-align:right;"><button type="button" class="ward-inspect-btn">Inspect →</button></td>
+      </tr>`;
+    }).join('');
+
+    tbody.querySelectorAll('tr[data-patient-id]').forEach(tr => {
+      tr.addEventListener('click', (ev) => {
+        const pid = tr.dataset.patientId;
+        const td = ev.target.closest('td[data-task]');
+        const focusTask = td ? td.dataset.task : null;
+        const focusHorizon = td ? parseInt(td.dataset.horizon, 10) : null;
+        openDashboardPatient(pid, focusTask, focusHorizon);
+      });
+    });
+  }
+
+  async function openDashboardPatient(patientId, focusTask = null, focusHorizon = null) {
+    try {
+      const tpl = _URLS.dashboardPatientBase || 'api/dashboard/__ID__';
+      const url = tpl.replace('__ID__', encodeURIComponent(patientId));
+      const detail = await _fetch(url);
+      const events = detail.events || [];
+      if (!events.length) {
+        showToast(`No events found for ${patientId}`, 'error');
+        return;
+      }
+
+      clearPredictionResults();
+      switchAppView('detail');
+
+      if (focusTask) {
+        const sel = document.getElementById('task-select');
+        if (sel && Array.from(sel.options).some(o => o.value === focusTask)) {
+          sel.value = focusTask;
+          state.selectedTask = focusTask;
+          _syncHorizonForTask(focusTask);
+          if (focusHorizon && _getAvailableHorizons(focusTask).includes(focusHorizon)) {
+            state.selectedHorizon = focusHorizon;
+          }
+          renderHorizonCards();
+        }
+      }
+
+      document.getElementById('tab-btn-form')?.click();
+      state.currentPatientRawEvents = events;
+      window.AIIDKIT_FORM?.setEvents?.(events);
+      await handleAnalyse(events);
+    } catch (err) {
+      showToast(`Failed to open patient ${patientId}: ${err.message}`, 'error');
+    }
   }
 
   // ================================================================
@@ -1207,7 +1403,8 @@ window.AIIDKIT = (() => {
       _setupListeners();
       updateRiskScoreCards(null, null, state.selectedHorizon);
 
-      // Prefetch default cohort silently in the background (non-blocking)
+      // Load Patient Dashboard & prefetch default cohort silently in background (non-blocking)
+      loadWardDashboard();
       fetchCohort(state.selectedFup, _getTaskDomain(state.selectedTask)).catch(() => {});
     } catch (err) {
       showToast(`Startup error: ${err.message}`, 'error');

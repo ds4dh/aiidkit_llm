@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.2') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.3') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -50,6 +50,17 @@
       </div>
     </div>
 
+    <nav class="header-view-tabs" aria-label="Workspace views">
+      <button id="view-tab-dashboard" class="view-tab-btn active" type="button" title="Multi-patient cohort overview dashboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        <span>Patient Dashboard</span>
+      </button>
+      <button id="view-tab-detail" class="view-tab-btn" type="button" title="Detailed single-patient clinical analysis">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span>Detailed View</span>
+      </button>
+    </nav>
+
     <div class="header-right">
       <button id="header-new-patient-btn" class="theme-toggle-btn hidden" type="button" title="Return to welcome screen to analyse a new patient">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -61,9 +72,43 @@
 </header>
 
 <!-- ================================================================
-     MAIN LAYOUT
+     PATIENT DASHBOARD VIEW (Multi-Patient x Multi-Outcome Overview)
 ================================================================ -->
-<main class="app-main">
+<section id="ward-dashboard-view" class="ward-dashboard-view">
+  <div class="ward-dashboard-inner">
+    <div class="ward-header-row">
+      <div class="ward-header-left">
+        <h2 class="ward-title">Post-Transplant Patient Dashboard</h2>
+        <p class="ward-subtitle">Click any patient row (or a specific outcome cell) to open their full longitudinal risk assessment, event attributions, and cohort UMAP.</p>
+      </div>
+      <div class="ward-header-actions">
+        <span class="ward-source-pill" title="Demo uses synthetic trajectories scored against de-identified reference embeddings; ready to connect to STCS inside a hospital intranet.">
+          Synthetic Ward Cohort · STCS-Ready
+        </span>
+        <input id="ward-search-input" class="ward-search-input" type="search" placeholder="Filter by ID or profile…" aria-label="Filter patients" />
+        <button id="ward-custom-patient-btn" class="ward-custom-btn" type="button">
+          <span>+ Custom Patient</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="ward-table-card">
+      <div class="ward-table-wrap">
+        <table id="ward-table" class="ward-table">
+          <thead id="ward-table-head"></thead>
+          <tbody id="ward-table-body">
+            <tr><td colspan="8" class="ward-loading-cell">Scoring ward cohort across all specialist models…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================
+     MAIN LAYOUT (Detailed Single-Patient View)
+================================================================ -->
+<main id="detail-main-view" class="app-main hidden">
 
   <!-- --------------------------------------------------------
        LEFT RESULTS AREA (Hidden until first analysis)
@@ -382,11 +427,13 @@
     cohort: {{ url_for('web.api_cohort') | tojson }},
     predict: {{ url_for('web.api_predict') | tojson }},
     examplesBase: {{ url_for('web.api_example_patient', example_type='__TYPE__') | tojson }},
+    dashboard: {{ url_for('web.api_dashboard') | tojson }},
+    dashboardPatientBase: {{ url_for('web.api_dashboard_patient', patient_id='__ID__') | tojson }},
   };
 </script>
 <script src="{{ url_for('static', filename='js/patient_form.js', v='7.2') }}"></script>
 <script src="{{ url_for('static', filename='js/charts.js', v='7.6') }}"></script>
-<script src="{{ url_for('static', filename='js/main.js', v='7.4') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js', v='7.5') }}"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     window.AIIDKIT.init();

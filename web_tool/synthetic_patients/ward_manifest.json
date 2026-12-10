@@ -1,0 +1,66 @@
+[
+  {
+    "id": "SYN-001",
+    "file": "high_risk.csv",
+    "name": "SYN-001",
+    "profile": "Multi-complication (DGF, UTI, rejection)",
+    "age_band": "Higher",
+    "sex": "F"
+  },
+  {
+    "id": "SYN-002",
+    "file": "low_risk.csv",
+    "name": "SYN-002",
+    "profile": "Stable young recipient (uncomplicated)",
+    "age_band": "Lowest",
+    "sex": "M"
+  },
+  {
+    "id": "SYN-003",
+    "file": "cmv_viral_risk.csv",
+    "name": "SYN-003",
+    "profile": "CMV D+/R- post-prophylaxis reactivation",
+    "age_band": "Middle",
+    "sex": "M"
+  },
+  {
+    "id": "SYN-004",
+    "file": "chronic_graft_decline.csv",
+    "name": "SYN-004",
+    "profile": "Re-Tx progressive allograft dysfunction",
+    "age_band": "Middle",
+    "sex": "F"
+  },
+  {
+    "id": "SYN-005",
+    "file": "elderly_comorbid.csv",
+    "name": "SYN-005",
+    "profile": "Elderly comorbid (DM, CV, stable graft)",
+    "age_band": "Highest",
+    "sex": "M"
+  },
+  {
+    "id": "SYN-006",
+    "file": "early_postop_bacterial.csv",
+    "name": "SYN-006",
+    "profile": "Early post-op DGF + E. coli pyelonephritis",
+    "age_band": "Higher",
+    "sex": "F"
+  },
+  {
+    "id": "SYN-007",
+    "file": "fungal_heavy_is.csv",
+    "name": "SYN-007",
+    "profile": "Heavy immunosuppression + fungal episode",
+    "age_band": "Higher",
+    "sex": "F"
+  },
+  {
+    "id": "SYN-008",
+    "file": "recovering_moderate.csv",
+    "name": "SYN-008",
+    "profile": "Stabilizing moderate-risk follow-up",
+    "age_band": "High",
+    "sex": "M"
+  }
+]
