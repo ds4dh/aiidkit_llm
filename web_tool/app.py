@@ -591,7 +591,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
         fup_bounds = global_bounds
 
     cluster_names_lookup = {0: "High risk", 1: "Low risk", 2: "Medium risk"}
-    cluster_colors_lookup = {0: "#EF4444", 1: "#10B981", 2: "#F97316"}
+    cluster_colors_lookup = {0: "#EF4444", 1: "#10B981", 2: "#F59E0B"}
 
     use_clusterer = getattr(CONFIG, "CLUSTERING_METHOD", "clusterer") == "clusterer"
     cluster_input = coords_2d
@@ -698,7 +698,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
                     "calibrated_risk": round(float(cal_probs[i, idx_h]), 4),
                     "cluster":         c_id,
                     "cluster_name":    cluster_names_lookup.get(c_id, "Medium risk"),
-                    "cluster_color":   cluster_colors_lookup.get(c_id, "#F97316"),
+                    "cluster_color":   cluster_colors_lookup.get(c_id, "#F59E0B"),
                     "true_label":      1 if raw_lbl == 1 else (0 if raw_lbl == 0 else -100),
                     "summary":         patient_summaries[i],
                     "days_to_event":   days_to_event,
@@ -743,7 +743,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
                     "n_patients":   cluster_sizes.get(c_id, 0),
                     "event_rate":   round(event_rate, 4),
                     "rate_label":   rate_label,
-                    "color":        cluster_colors_lookup.get(c_id, "#F97316"),
+                    "color":        cluster_colors_lookup.get(c_id, "#F59E0B"),
                     "top_features": precomputed_drivers.get(c_id, {"static": [], "recent": []}),
                 }
 
@@ -790,7 +790,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v22_traffic_light_palette",
+        "version": "v23_swiss_palette",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
@@ -2024,7 +2024,7 @@ def _build_dashboard_payload() -> dict:
                         elif rel_score <= 0.33:
                             c_name, c_color = "Low risk", "#10B981"
                         else:
-                            c_name, c_color = "Medium risk", "#F97316"
+                            c_name, c_color = "Medium risk", "#F59E0B"
 
                     outcomes[t_key] = {
                         "horizon": h_use,
@@ -2054,6 +2054,8 @@ def _build_dashboard_payload() -> dict:
             "profile": meta.get("profile", ""),
             "age_band": meta.get("age_band", "—"),
             "sex": meta.get("sex", "—"),
+            "donor_type": meta.get("donor_type", "—"),
+            "cmv_serology": meta.get("cmv_serology", "—"),
             "latest_fup": latest_fup,
             "n_events": len(events),
             "max_score": round(max_score, 4),

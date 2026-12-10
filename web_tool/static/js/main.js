@@ -1173,6 +1173,34 @@ window.AIIDKIT = (() => {
       _wardState.query = (ev.target.value || '').trim().toLowerCase();
       renderWardDashboardTable();
     });
+    document.getElementById('ward-filter-risk')?.addEventListener('change', (ev) => {
+      _wardState.riskFilter = ev.target.value || 'all';
+      renderWardDashboardTable();
+    });
+    document.getElementById('ward-filter-stage')?.addEventListener('change', (ev) => {
+      _wardState.stageFilter = ev.target.value || 'all';
+      renderWardDashboardTable();
+    });
+    document.getElementById('ward-filter-sex')?.addEventListener('change', (ev) => {
+      _wardState.sexFilter = ev.target.value || 'all';
+      renderWardDashboardTable();
+    });
+    document.getElementById('ward-filter-donor')?.addEventListener('change', (ev) => {
+      _wardState.donorFilter = ev.target.value || 'all';
+      renderWardDashboardTable();
+    });
+    document.getElementById('ward-reset-filters-btn')?.addEventListener('click', () => {
+      _wardState.query = '';
+      _wardState.riskFilter = 'all';
+      _wardState.stageFilter = 'all';
+      _wardState.sexFilter = 'all';
+      _wardState.donorFilter = 'all';
+      ['ward-search-input'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+      ['ward-filter-risk', 'ward-filter-stage', 'ward-filter-sex', 'ward-filter-donor'].forEach(id => {
+        const el = document.getElementById(id); if (el) el.value = 'all';
+      });
+      renderWardDashboardTable();
+    });
   }
 
   // ================================================================
@@ -1182,9 +1210,13 @@ window.AIIDKIT = (() => {
   const _wardState = {
     view: 'dashboard',
     data: null,
-    sortKey: 'max_score',
-    sortDir: 'desc',
+    sortKey: 'id',
+    sortDir: 'asc',
     query: '',
+    riskFilter: 'all',
+    stageFilter: 'all',
+    sexFilter: 'all',
+    donorFilter: 'all',
   };
 
   function switchAppView(view) {
@@ -1260,17 +1292,41 @@ window.AIIDKIT = (() => {
     });
 
     const q = _wardState.query;
-    let rows = (_wardState.data.patients || []).filter(p => {
-      if (!q) return true;
-      return (p.id || '').toLowerCase().includes(q)
-        || (p.name || '').toLowerCase().includes(q)
-        || (p.profile || '').toLowerCase().includes(q);
+    const allRows = _wardState.data.patients || [];
+    let rows = allRows.filter(p => {
+      if (q) {
+        const matchText = (p.id || '').toLowerCase().includes(q)
+          || (p.name || '').toLowerCase().includes(q)
+          || (p.profile || '').toLowerCase().includes(q)
+          || (p.donor_type || '').toLowerCase().includes(q);
+        if (!matchText) return false;
+      }
+      if (_wardState.riskFilter !== 'all') {
+        const tier = p.max_score >= 0.66 ? 'high' : (p.max_score <= 0.33 ? 'low' : 'med');
+        if (tier !== _wardState.riskFilter) return false;
+      }
+      if (_wardState.stageFilter !== 'all') {
+        const f = p.latest_fup || 0;
+        if (_wardState.stageFilter === 'early' && f > 30) return false;
+        if (_wardState.stageFilter === 'mid' && (f < 60 || f > 180)) return false;
+        if (_wardState.stageFilter === 'late' && f < 210) return false;
+      }
+      if (_wardState.sexFilter !== 'all' && p.sex !== _wardState.sexFilter) return false;
+      if (_wardState.donorFilter !== 'all' && p.donor_type !== _wardState.donorFilter) return false;
+      return true;
     });
+
+    const countEl = document.getElementById('ward-count-badge');
+    if (countEl) {
+      countEl.textContent = rows.length === allRows.length
+        ? `${allRows.length} patients`
+        : `Showing ${rows.length} of ${allRows.length} patients`;
+    }
 
     const dir = _wardState.sortDir === 'desc' ? -1 : 1;
     rows = rows.slice().sort((a, b) => {
       const sk = _wardState.sortKey;
-      if (sk === 'id') return dir * String(a.id).localeCompare(String(b.id));
+      if (sk === 'id') return dir * String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
       if (sk === 'latest_fup') return dir * ((a.latest_fup || 0) - (b.latest_fup || 0));
       if (sk.startsWith('outcome:')) {
         const tk = sk.slice('outcome:'.length);
@@ -1282,7 +1338,7 @@ window.AIIDKIT = (() => {
     });
 
     if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${cols.length + 3}" class="ward-loading-cell">No matching patients.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${cols.length + 3}" class="ward-loading-cell">No patients match the selected filters.</td></tr>`;
       return;
     }
 
@@ -1302,10 +1358,11 @@ window.AIIDKIT = (() => {
         </td>`;
       }).join('');
 
+      const metaBits = [p.sex, p.donor_type, p.cmv_serology ? `CMV ${p.cmv_serology}` : ''].filter(x => x && x !== '—').join(' · ');
       return `<tr class="${rowTier}">
         <td>
-          <div class="ward-patient-id">${_escHtml(p.name)}</div>
-          <div class="ward-patient-profile">${_escHtml(p.profile)} · ${p.n_events} events</div>
+          <div class="ward-patient-id">${_escHtml(p.name)} <span class="ward-patient-meta">${_escHtml(metaBits)}</span></div>
+          <div class="ward-patient-profile">${_escHtml(p.profile)}</div>
         </td>
         <td><span class="ward-stage-badge">Day ${p.latest_fup}</span></td>
         ${cells}

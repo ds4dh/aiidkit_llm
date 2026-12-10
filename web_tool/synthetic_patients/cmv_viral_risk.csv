@@ -21,7 +21,7 @@ days_since_tpx,entity,attribute,value_binned
 0,Donor info,Identical twin,0
 0,Mismatch info,Mismatch HLA-A,1
 0,Mismatch info,Mismatch HLA-B,1
-0,Mismatch info,Mismatch HLA sum (minimum),High
+0,Mismatch info,Mismatch HLA sum (minimum),Lowest
 0,Serology info,CMV,D+/R-
 0,Serology info,EBV,D-/R+
 0,Serology info,HIV,D-/R-

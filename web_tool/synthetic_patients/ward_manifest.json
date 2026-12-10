@@ -5,7 +5,9 @@
     "name": "SYN-001",
     "profile": "Multi-complication (DGF, UTI, rejection)",
     "age_band": "Higher",
-    "sex": "F"
+    "sex": "Female",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R-"
   },
   {
     "id": "SYN-002",
@@ -13,7 +15,9 @@
     "name": "SYN-002",
     "profile": "Stable young recipient (uncomplicated)",
     "age_band": "Lowest",
-    "sex": "M"
+    "sex": "Male",
+    "donor_type": "Living",
+    "cmv_serology": "D-/R-"
   },
   {
     "id": "SYN-003",
@@ -21,7 +25,9 @@
     "name": "SYN-003",
     "profile": "CMV D+/R- post-prophylaxis reactivation",
     "age_band": "Middle",
-    "sex": "M"
+    "sex": "Male",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R-"
   },
   {
     "id": "SYN-004",
@@ -29,7 +35,9 @@
     "name": "SYN-004",
     "profile": "Re-Tx progressive allograft dysfunction",
     "age_band": "Middle",
-    "sex": "F"
+    "sex": "Female",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R+"
   },
   {
     "id": "SYN-005",
@@ -37,7 +45,9 @@
     "name": "SYN-005",
     "profile": "Elderly comorbid (DM, CV, stable graft)",
     "age_band": "Highest",
-    "sex": "M"
+    "sex": "Male",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R+"
   },
   {
     "id": "SYN-006",
@@ -45,7 +55,9 @@
     "name": "SYN-006",
     "profile": "Early post-op DGF + E. coli pyelonephritis",
     "age_band": "Higher",
-    "sex": "F"
+    "sex": "Female",
+    "donor_type": "DCD",
+    "cmv_serology": "D+/R-"
   },
   {
     "id": "SYN-007",
@@ -53,7 +65,9 @@
     "name": "SYN-007",
     "profile": "Heavy immunosuppression + fungal episode",
     "age_band": "Higher",
-    "sex": "F"
+    "sex": "Female",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R+"
   },
   {
     "id": "SYN-008",
@@ -61,6 +75,178 @@
     "name": "SYN-008",
     "profile": "Stabilizing moderate-risk follow-up",
     "age_band": "High",
-    "sex": "M"
+    "sex": "Male",
+    "donor_type": "DBD",
+    "cmv_serology": "D-/R+"
+  },
+  {
+    "id": "SYN-009",
+    "file": "syn_009.csv",
+    "name": "SYN-009",
+    "profile": "Living donor smooth early recovery",
+    "age_band": "Low",
+    "sex": "Female",
+    "donor_type": "Living",
+    "cmv_serology": "D-/R-"
+  },
+  {
+    "id": "SYN-010",
+    "file": "syn_010.csv",
+    "name": "SYN-010",
+    "profile": "DCD graft with delayed function resolving",
+    "age_band": "High",
+    "sex": "Male",
+    "donor_type": "DCD",
+    "cmv_serology": "D+/R+"
+  },
+  {
+    "id": "SYN-011",
+    "file": "syn_011.csv",
+    "name": "SYN-011",
+    "profile": "Recurrent Gram-negative UTI (ESBL)",
+    "age_band": "Higher",
+    "sex": "Female",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R-"
+  },
+  {
+    "id": "SYN-012",
+    "file": "syn_012.csv",
+    "name": "SYN-012",
+    "profile": "Late-onset proteinuria & creeping creatinine",
+    "age_band": "Middle",
+    "sex": "Male",
+    "donor_type": "DBD",
+    "cmv_serology": "D-/R+"
+  },
+  {
+    "id": "SYN-013",
+    "file": "syn_013.csv",
+    "name": "SYN-013",
+    "profile": "Baseline day-0 living donor evaluation",
+    "age_band": "Lower",
+    "sex": "Female",
+    "donor_type": "Living",
+    "cmv_serology": "D-/R-"
+  },
+  {
+    "id": "SYN-014",
+    "file": "syn_014.csv",
+    "name": "SYN-014",
+    "profile": "Baseline day-0 high-risk DCD older donor",
+    "age_band": "Highest",
+    "sex": "Male",
+    "donor_type": "DCD",
+    "cmv_serology": "D+/R-"
+  },
+  {
+    "id": "SYN-015",
+    "file": "syn_015.csv",
+    "name": "SYN-015",
+    "profile": "BK polyomavirus surveillance + IS reduction",
+    "age_band": "Middle",
+    "sex": "Female",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R+"
+  },
+  {
+    "id": "SYN-016",
+    "file": "syn_016.csv",
+    "name": "SYN-016",
+    "profile": "Diabetic nephropathy with glycemic swings",
+    "age_band": "High",
+    "sex": "Male",
+    "donor_type": "DBD",
+    "cmv_serology": "D-/R+"
+  },
+  {
+    "id": "SYN-017",
+    "file": "syn_017.csv",
+    "name": "SYN-017",
+    "profile": "Acute T-cell rejection treated with pulse steroids",
+    "age_band": "Low",
+    "sex": "Male",
+    "donor_type": "DCD",
+    "cmv_serology": "D+/R+"
+  },
+  {
+    "id": "SYN-018",
+    "file": "syn_018.csv",
+    "name": "SYN-018",
+    "profile": "Long-term stable 1-year living donor",
+    "age_band": "Low",
+    "sex": "Female",
+    "donor_type": "Living",
+    "cmv_serology": "D+/R+"
+  },
+  {
+    "id": "SYN-019",
+    "file": "syn_019.csv",
+    "name": "SYN-019",
+    "profile": "Elderly DCD recipient with early pneumonia",
+    "age_band": "Highest",
+    "sex": "Male",
+    "donor_type": "DCD",
+    "cmv_serology": "D+/R-"
+  },
+  {
+    "id": "SYN-020",
+    "file": "syn_020.csv",
+    "name": "SYN-020",
+    "profile": "Mild early rejection now well-controlled",
+    "age_band": "Middle",
+    "sex": "Female",
+    "donor_type": "DBD",
+    "cmv_serology": "D-/R+"
+  },
+  {
+    "id": "SYN-021",
+    "file": "syn_021.csv",
+    "name": "SYN-021",
+    "profile": "Pre-Tx immunosuppressed lupus nephritis",
+    "age_band": "Lower",
+    "sex": "Female",
+    "donor_type": "Living",
+    "cmv_serology": "D+/R+"
+  },
+  {
+    "id": "SYN-022",
+    "file": "syn_022.csv",
+    "name": "SYN-022",
+    "profile": "Re-transplant with high HLA mismatch",
+    "age_band": "High",
+    "sex": "Male",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R-"
+  },
+  {
+    "id": "SYN-023",
+    "file": "syn_023.csv",
+    "name": "SYN-023",
+    "profile": "Uncomplicated middle-aged DBD follow-up",
+    "age_band": "Middle",
+    "sex": "Male",
+    "donor_type": "DBD",
+    "cmv_serology": "D-/R-"
+  },
+  {
+    "id": "SYN-024",
+    "file": "syn_024.csv",
+    "name": "SYN-024",
+    "profile": "Post-discharge febrile UTI at 30 days",
+    "age_band": "High",
+    "sex": "Female",
+    "donor_type": "DCD",
+    "cmv_serology": "D+/R+"
+  },
+  {
+    "id": "SYN-025",
+    "file": "syn_025.csv",
+    "name": "SYN-025",
+    "profile": "Senior recipient stable at 1 year",
+    "age_band": "Highest",
+    "sex": "Female",
+    "donor_type": "DBD",
+    "cmv_serology": "D+/R+"
   }
 ]

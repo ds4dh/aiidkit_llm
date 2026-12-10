@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.5') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.6') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -93,16 +93,41 @@
       </div>
     </div>
 
-    <!-- Controls Bar -->
+    <!-- Controls & Multi-Facet Filter Bar -->
     <div class="ward-controls-bar">
       <div class="ward-controls-left">
-        <span class="ward-section-label">Ward Cohort Overview</span>
+        <span class="ward-section-label">Ward Cohort</span>
+        <span id="ward-count-badge" class="ward-count-badge">Loading…</span>
         <span class="ward-source-pill" title="Demo uses synthetic trajectories scored against de-identified reference embeddings; ready to connect to STCS inside a hospital intranet.">
-          Synthetic Ward Cohort · STCS-Ready
+          Synthetic · STCS-Ready
         </span>
       </div>
       <div class="ward-header-actions">
-        <input id="ward-search-input" class="ward-search-input" type="search" placeholder="Filter by ID or profile…" aria-label="Filter patients" />
+        <input id="ward-search-input" class="ward-search-input" type="search" placeholder="Search ID or profile…" aria-label="Filter patients" />
+        <select id="ward-filter-risk" class="ward-filter-select" aria-label="Filter by risk tier">
+          <option value="all">All risks</option>
+          <option value="high">High risk</option>
+          <option value="med">Medium risk</option>
+          <option value="low">Low risk</option>
+        </select>
+        <select id="ward-filter-stage" class="ward-filter-select" aria-label="Filter by post-transplant stage">
+          <option value="all">All stages</option>
+          <option value="early">Early (0–30d)</option>
+          <option value="mid">Intermediate (60–180d)</option>
+          <option value="late">Long-term (210–360d)</option>
+        </select>
+        <select id="ward-filter-sex" class="ward-filter-select" aria-label="Filter by sex">
+          <option value="all">All sex</option>
+          <option value="Female">Female</option>
+          <option value="Male">Male</option>
+        </select>
+        <select id="ward-filter-donor" class="ward-filter-select" aria-label="Filter by donor type">
+          <option value="all">All donors</option>
+          <option value="DBD">DBD</option>
+          <option value="DCD">DCD</option>
+          <option value="Living">Living</option>
+        </select>
+        <button id="ward-reset-filters-btn" class="ward-reset-filters-btn" type="button" title="Reset all filters">Reset</button>
         <button id="ward-custom-patient-btn" class="ward-custom-btn" type="button">
           <span>+ Custom Patient</span>
         </button>
@@ -418,8 +443,8 @@
   };
 </script>
 <script src="{{ url_for('static', filename='js/patient_form.js', v='7.2') }}"></script>
-<script src="{{ url_for('static', filename='js/charts.js', v='7.7') }}"></script>
-<script src="{{ url_for('static', filename='js/main.js', v='7.8') }}"></script>
+<script src="{{ url_for('static', filename='js/charts.js', v='7.8') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js', v='7.9') }}"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     window.AIIDKIT.init();

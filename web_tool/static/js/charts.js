@@ -87,13 +87,13 @@ window.AIIDKIT_CHARTS = (() => {
     if (mode === 'cluster') return d.cluster_color || '#888';
     if (mode === 'risk') {
       const t = Math.max(0, Math.min(1, d.risk_score || 0));
-      // Green (#10B981) -> Orange (#F97316) -> Red (#EF4444)
+      // Green (#10B981) -> Light Amber-Orange (#F59E0B) -> Red (#EF4444)
       if (t < 0.5) {
         const u = t * 2;
-        return `rgb(${Math.round(16 + (249 - 16) * u)},${Math.round(185 + (115 - 185) * u)},${Math.round(129 + (22 - 129) * u)})`;
+        return `rgb(${Math.round(16 + (245 - 16) * u)},${Math.round(185 + (158 - 185) * u)},${Math.round(129 + (11 - 129) * u)})`;
       } else {
         const u = (t - 0.5) * 2;
-        return `rgb(${Math.round(249 + (239 - 249) * u)},${Math.round(115 + (68 - 115) * u)},${Math.round(22 + (68 - 22) * u)})`;
+        return `rgb(${Math.round(245 + (239 - 245) * u)},${Math.round(158 + (68 - 158) * u)},${Math.round(11 + (68 - 11) * u)})`;
       }
     }
     if (mode === 'imminence') {
@@ -396,7 +396,7 @@ window.AIIDKIT_CHARTS = (() => {
         { label: 'High risk', color: '#EF4444' },
       ];
       if (hasMedium) {
-        colorItems.push({ label: 'Medium risk', color: '#F97316' });
+        colorItems.push({ label: 'Medium risk', color: '#F59E0B' });
       }
       colorItems.push({ label: 'Low risk', color: '#10B981' });
     }
@@ -442,7 +442,7 @@ window.AIIDKIT_CHARTS = (() => {
         grad.append('stop').attr('offset', '100%').attr('stop-color', '#FF3B44');
       } else {
         grad.append('stop').attr('offset', '0%').attr('stop-color', '#10B981');
-        grad.append('stop').attr('offset', '50%').attr('stop-color', '#F97316');
+        grad.append('stop').attr('offset', '50%').attr('stop-color', '#F59E0B');
         grad.append('stop').attr('offset', '100%').attr('stop-color', '#EF4444');
       }
 
@@ -807,7 +807,7 @@ window.AIIDKIT_CHARTS = (() => {
         const scoreVal = pData.risk_scores?.[horizonKey] ?? pData.risk_score ?? 0;
         const scoreInt = Math.round(scoreVal * 100);
         const catName = _escHtml(pData.risk_category || pData.cluster_name || 'Active Patient');
-        const catColor = _escHtml(pData.risk_color || pData.cluster_color || (catName === 'Medium risk' ? '#A78BFA' : catName === 'Low risk' ? '#3B82F6' : '#FF4757'));
+        const catColor = _escHtml(pData.risk_color || pData.cluster_color || (catName === 'Medium risk' ? '#F59E0B' : catName === 'Low risk' ? '#10B981' : '#EF4444'));
         const horizonLabel = _shortHorizonLabel(activeHorizon);
 
         let nextEv = 'Stable course (no imminent event)';
@@ -898,7 +898,13 @@ window.AIIDKIT_CHARTS = (() => {
     const commonYMax = _computeCommonHistYMax(distribution, allHorizonDistributions);
     const barColors = binLabels.map((_, i) => {
       const t = i / (binLabels.length - 1);
-      return `rgba(${Math.round(79 + 176 * t)},${Math.round(142 - 71 * t)},${Math.round(247 - 160 * t)},0.78)`;
+      // Green (#10B981) -> Light Amber-Orange (#F59E0B) -> Red (#EF4444)
+      if (t < 0.5) {
+        const u = t * 2;
+        return `rgba(${Math.round(16 + (245 - 16) * u)},${Math.round(185 + (158 - 185) * u)},${Math.round(129 + (11 - 129) * u)},0.78)`;
+      }
+      const u = (t - 0.5) * 2;
+      return `rgba(${Math.round(245 + (239 - 245) * u)},${Math.round(158 + (68 - 158) * u)},${Math.round(11 + (68 - 11) * u)},0.78)`;
     });
 
     const histLinePlugin = {
@@ -913,9 +919,9 @@ window.AIIDKIT_CHARTS = (() => {
 
         // Retrieve active patient badge colors dynamically from CSS variables
         const style = getComputedStyle(document.documentElement);
-        const textCol = style.getPropertyValue('--active-patient-text').trim() || '#FFD700';
-        const bgCol = style.getPropertyValue('--active-patient-bg').trim() || 'rgba(255, 215, 0, 0.12)';
-        const borderCol = style.getPropertyValue('--active-patient-border').trim() || 'rgba(255, 215, 0, 0.35)';
+        const textCol = style.getPropertyValue('--active-patient-text').trim() || '#2563EB';
+        const bgCol = style.getPropertyValue('--active-patient-bg').trim() || 'rgba(37, 99, 235, 0.12)';
+        const borderCol = style.getPropertyValue('--active-patient-border').trim() || 'rgba(37, 99, 235, 0.40)';
 
         ctx.save();
 
@@ -1138,9 +1144,9 @@ window.AIIDKIT_CHARTS = (() => {
     if (!pill) return;
 
     const metaByCluster = {
-      '0': { label: 'High risk', color: '#FF4757', bg: 'rgba(255, 71, 87, 0.11)', border: 'rgba(255, 71, 87, 0.35)', note: '' },
-      '1': { label: 'Low risk', color: '#3B82F6', bg: 'rgba(59, 130, 246, 0.11)', border: 'rgba(59, 130, 246, 0.35)', note: '' },
-      '2': { label: 'Medium risk', color: '#A78BFA', bg: 'rgba(167, 139, 250, 0.13)', border: 'rgba(167, 139, 250, 0.42)', note: ' · intermediate' },
+      '0': { label: 'High risk', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.11)', border: 'rgba(239, 68, 68, 0.35)', note: '' },
+      '1': { label: 'Low risk', color: '#10B981', bg: 'rgba(16, 185, 129, 0.11)', border: 'rgba(16, 185, 129, 0.35)', note: '' },
+      '2': { label: 'Medium risk', color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.13)', border: 'rgba(245, 158, 11, 0.42)', note: ' · intermediate' },
     };
     const meta = metaByCluster[cidStr];
     if (!meta) {
@@ -1971,7 +1977,7 @@ window.AIIDKIT_CHARTS = (() => {
           const evRows = sortedBaseline.map(e => {
             const sc = (e.score || 0) * 100;
             const sign = sc >= 0 ? '+' : '';
-            const color = sc > 0 ? '#FF4757' : (sc < 0 ? '#2563EB' : 'var(--text-muted)');
+            const color = sc > 0 ? '#EF4444' : (sc < 0 ? '#10B981' : 'var(--text-muted)');
             const valPart = (e.value !== undefined && e.value !== null && e.value !== '') ? `: <strong>${_escHtml(e.value)}</strong>` : '';
             return `<div style="display:flex; justify-content:space-between; margin-top:3px; font-size:0.7rem; gap:12px; align-items:baseline;">
               <span style="color:var(--text); line-height:1.35; word-break:break-word;"><strong>${_escHtml(e.entity)}</strong> &ndash; ${_escHtml(e.attribute)}${valPart}</span>
@@ -1988,7 +1994,7 @@ window.AIIDKIT_CHARTS = (() => {
           const evRows = sortedEvents.map(e => {
             const sc = e.scaled_delta !== undefined ? e.scaled_delta : (e.score || 0) * 100;
             const sign = sc >= 0 ? '+' : '';
-            const color = sc > 0 ? '#FF4757' : (sc < 0 ? '#2563EB' : 'var(--text-muted)');
+            const color = sc > 0 ? '#EF4444' : (sc < 0 ? '#10B981' : 'var(--text-muted)');
             const valPart = (e.value !== undefined && e.value !== null && e.value !== '') ? `: <strong>${_escHtml(e.value)}</strong>` : '';
             return `<div style="display:flex; justify-content:space-between; margin-top:3px; font-size:0.7rem; gap:12px; align-items:baseline;">
               <span style="color:var(--text); line-height:1.35; word-break:break-word;"><strong>${_escHtml(e.entity)}</strong> &ndash; ${_escHtml(e.attribute)}${valPart}</span>

@@ -11,7 +11,7 @@ days_since_tpx,entity,attribute,value_binned
 0,Donor info,Sex,Male
 0,Donor info,Blood group,0
 0,Donor info,Cause of death,CHE
-0,Donor info,Type,DBD
+0,Donor info,Type,DCD
 0,Donor info,Smoker,0
 0,Donor info,History of myocardial contusion,0
 0,Donor info,History of CAD,0
