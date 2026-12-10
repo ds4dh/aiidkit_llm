@@ -1352,8 +1352,9 @@ window.AIIDKIT = (() => {
       // Stay smoothly on Dashboard while handleAnalyse computes; showResults() switches directly to Detailed View
       await handleAnalyse(events);
     } catch (err) {
-      hideLoading();
       showToast(`Failed to open patient ${patientId}: ${err.message}`, 'error');
+    } finally {
+      hideLoading();
     }
   }
 
