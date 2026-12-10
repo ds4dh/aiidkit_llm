@@ -86,13 +86,14 @@ window.AIIDKIT_CHARTS = (() => {
   function _computeDotFill(d, mode) {
     if (mode === 'cluster') return d.cluster_color || '#888';
     if (mode === 'risk') {
-      const t = d.risk_score;
+      const t = Math.max(0, Math.min(1, d.risk_score || 0));
+      // Green (#10B981) -> Orange (#F97316) -> Red (#EF4444)
       if (t < 0.5) {
         const u = t * 2;
-        return `rgb(${Math.round(79 + 176 * u)},${Math.round(142 + 23 * u)},${Math.round(247 - 245 * u)})`;
+        return `rgb(${Math.round(16 + (249 - 16) * u)},${Math.round(185 + (115 - 185) * u)},${Math.round(129 + (22 - 129) * u)})`;
       } else {
         const u = (t - 0.5) * 2;
-        return `rgb(255,${Math.round(165 - 94 * u)},${Math.round(2 + 85 * u)})`;
+        return `rgb(${Math.round(249 + (239 - 249) * u)},${Math.round(115 + (68 - 115) * u)},${Math.round(22 + (68 - 22) * u)})`;
       }
     }
     if (mode === 'imminence') {
@@ -392,12 +393,12 @@ window.AIIDKIT_CHARTS = (() => {
     if (mode === 'cluster') {
       const hasMedium = _umapData && _umapData.some(d => d.cluster === 2 || d.cluster_name === 'Medium risk');
       colorItems = [
-        { label: 'High risk', color: '#FF4757' },
+        { label: 'High risk', color: '#EF4444' },
       ];
       if (hasMedium) {
-        colorItems.push({ label: 'Medium risk', color: '#A78BFA' });
+        colorItems.push({ label: 'Medium risk', color: '#F97316' });
       }
-      colorItems.push({ label: 'Low risk', color: '#3B82F6' });
+      colorItems.push({ label: 'Low risk', color: '#10B981' });
     }
 
     const hasObservedEvents = _umapData && _umapData.some(d => d.true_label === 1);
@@ -440,9 +441,9 @@ window.AIIDKIT_CHARTS = (() => {
         grad.append('stop').attr('offset', '45%').attr('stop-color', '#FFA826');
         grad.append('stop').attr('offset', '100%').attr('stop-color', '#FF3B44');
       } else {
-        grad.append('stop').attr('offset', '0%').attr('stop-color', '#4F8EF7');
-        grad.append('stop').attr('offset', '50%').attr('stop-color', '#FFA502');
-        grad.append('stop').attr('offset', '100%').attr('stop-color', '#FF4757');
+        grad.append('stop').attr('offset', '0%').attr('stop-color', '#10B981');
+        grad.append('stop').attr('offset', '50%').attr('stop-color', '#F97316');
+        grad.append('stop').attr('offset', '100%').attr('stop-color', '#EF4444');
       }
 
       const barX = 4;
@@ -502,11 +503,12 @@ window.AIIDKIT_CHARTS = (() => {
       curY += rowH;
     }
 
+    const starColor = isLight ? '#2563EB' : '#38BDF8';
     const stRow = lg.append('g').attr('transform', `translate(0,${curY})`);
     stRow.append('path')
       .attr('d', _starPath(symX, cy, legStarOuter, legStarInner, 5))
-      .attr('fill', '#FFD700').attr('stroke', 'none');
-    _legText(stRow, 'Active stage');
+      .attr('fill', starColor).attr('stroke', strokeColor).attr('stroke-width', 0.8);
+    _legText(stRow, 'Active patient');
     curY += rowH;
 
     if (hasTraj) {
@@ -745,7 +747,7 @@ window.AIIDKIT_CHARTS = (() => {
       .datum(activeCoords)
       .attr('class', 'umap-pulse-circle')
       .attr('cx', px).attr('cy', py).attr('r', pulseR)
-      .attr('fill', 'none').attr('stroke', '#FFD700').attr('stroke-width', 2)
+      .attr('fill', 'none').attr('stroke', isLight ? '#2563EB' : '#38BDF8').attr('stroke-width', 2)
       .attr('opacity', 0.8)
       .transition().duration(1000).ease(d3.easeExpOut)
       .attr('r', pulseEnd).attr('opacity', 0);
@@ -766,9 +768,9 @@ window.AIIDKIT_CHARTS = (() => {
 
     const starNode = starGroup.append('path')
       .attr('d', _starPath(0, 0, _umapStarOuter * 1.4, _umapStarInner * 1.4, 5))
-      .attr('fill', '#FFD700')
-      .attr('stroke', starStroke)
-      .attr('stroke-width', 2)
+      .attr('fill', isLight ? '#2563EB' : '#38BDF8')
+      .attr('stroke', isLight ? '#ffffff' : '#0F172A')
+      .attr('stroke-width', 2.2)
       .attr('opacity', 0)
       .attr('pointer-events', 'none');
 
@@ -782,7 +784,7 @@ window.AIIDKIT_CHARTS = (() => {
         .attr('font-family', "'Plus Jakarta Sans', 'Inter', sans-serif")
         .attr('font-size', `${_scaledPx(0.65)}px`)
         .attr('font-weight', '800')
-        .attr('fill', isLight ? '#B45309' : '#FFD700')
+        .attr('fill', isLight ? '#1D4ED8' : '#38BDF8')
         .attr('stroke', haloStroke)
         .attr('stroke-width', 3.5)
         .attr('paint-order', 'stroke')
@@ -826,7 +828,7 @@ window.AIIDKIT_CHARTS = (() => {
           .style('left', `${ex + tipW > bx.width ? ex - tipW - 10 : ex + 12}px`)
           .style('top', `${ey - 15}px`)
           .html(`
-            <div class="tooltip-id" style="color:#FFD700; font-weight:700; font-size:0.78rem;">★ Active Patient (Day ${activeFup})</div>
+            <div class="tooltip-id" style="color:${isLight ? '#2563EB' : '#38BDF8'}; font-weight:700; font-size:0.78rem;">★ Active Patient (Day ${activeFup})</div>
             <div class="tooltip-risk" style="font-size:0.74rem;">${_scoreTitle(activeTask)}: <strong style="color:${catColor}">${scoreInt}/100</strong> <span style="font-size:0.68rem; opacity:0.8;">(${horizonLabel})</span></div>
             <div class="tooltip-cluster" style="color:${catColor}; font-weight:600; font-size:0.72rem;">Subgroup: ${catName}</div>
             <div class="tooltip-summary" style="font-weight:600; margin-top:2px; font-size:0.70rem;">${nextEv}</div>

@@ -358,6 +358,7 @@ window.AIIDKIT = (() => {
   }
 
   function showResults() {
+    switchAppView('detail');
     document.getElementById('results-area')?.classList.remove('hidden');
     document.getElementById('empty-state')?.classList.add('hidden');
     document.getElementById('sidebar-collapse-btn')?.classList.remove('hidden');
@@ -1197,6 +1198,7 @@ window.AIIDKIT = (() => {
       detailEl?.classList.add('hidden');
       tabDash?.classList.add('active');
       tabDetail?.classList.remove('active');
+      document.getElementById('header-new-patient-btn')?.classList.add('hidden');
       if (!_wardState.data) {
         loadWardDashboard();
       }
@@ -1320,17 +1322,16 @@ window.AIIDKIT = (() => {
 
   async function openDashboardPatient(patientId, focusTask = null, focusHorizon = null) {
     try {
+      showLoading(`Analysing ${patientId}…`);
       const tpl = _URLS.dashboardPatientBase || 'api/dashboard/__ID__';
       const url = tpl.replace('__ID__', encodeURIComponent(patientId));
       const detail = await _fetch(url);
       const events = detail.events || [];
       if (!events.length) {
+        hideLoading();
         showToast(`No events found for ${patientId}`, 'error');
         return;
       }
-
-      clearPredictionResults();
-      switchAppView('detail');
 
       if (focusTask) {
         const sel = document.getElementById('task-select');
@@ -1348,8 +1349,10 @@ window.AIIDKIT = (() => {
       document.getElementById('tab-btn-form')?.click();
       state.currentPatientRawEvents = events;
       window.AIIDKIT_FORM?.setEvents?.(events);
+      // Stay smoothly on Dashboard while handleAnalyse computes; showResults() switches directly to Detailed View
       await handleAnalyse(events);
     } catch (err) {
+      hideLoading();
       showToast(`Failed to open patient ${patientId}: ${err.message}`, 'error');
     }
   }

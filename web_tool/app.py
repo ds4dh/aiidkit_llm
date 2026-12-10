@@ -591,7 +591,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
         fup_bounds = global_bounds
 
     cluster_names_lookup = {0: "High risk", 1: "Low risk", 2: "Medium risk"}
-    cluster_colors_lookup = {0: "#FF4757", 1: "#3B82F6", 2: "#A78BFA"}
+    cluster_colors_lookup = {0: "#EF4444", 1: "#10B981", 2: "#F97316"}
 
     use_clusterer = getattr(CONFIG, "CLUSTERING_METHOD", "clusterer") == "clusterer"
     cluster_input = coords_2d
@@ -698,7 +698,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
                     "calibrated_risk": round(float(cal_probs[i, idx_h]), 4),
                     "cluster":         c_id,
                     "cluster_name":    cluster_names_lookup.get(c_id, "Medium risk"),
-                    "cluster_color":   cluster_colors_lookup.get(c_id, "#A78BFA"),
+                    "cluster_color":   cluster_colors_lookup.get(c_id, "#F97316"),
                     "true_label":      1 if raw_lbl == 1 else (0 if raw_lbl == 0 else -100),
                     "summary":         patient_summaries[i],
                     "days_to_event":   days_to_event,
@@ -743,7 +743,7 @@ def _build_domain_fup_cohort_payload(dom: dict, shaded: dict, coords_2d: np.ndar
                     "n_patients":   cluster_sizes.get(c_id, 0),
                     "event_rate":   round(event_rate, 4),
                     "rate_label":   rate_label,
-                    "color":        cluster_colors_lookup.get(c_id, "#A78BFA"),
+                    "color":        cluster_colors_lookup.get(c_id, "#F97316"),
                     "top_features": precomputed_drivers.get(c_id, {"static": [], "recent": []}),
                 }
 
@@ -790,7 +790,7 @@ def _load_or_build_domain_from_embeddings(
     ).hexdigest()[:16]
 
     rt_cfg = {
-        "version": "v21_full_horizon_imminence",
+        "version": "v22_traffic_light_palette",
         "domain": d_key,
         "domain_fingerprint": fp,
         "umap_fit_sample_size": int(getattr(CONFIG, "UMAP_FIT_SAMPLE_SIZE", 1950)),
@@ -2020,11 +2020,11 @@ def _build_dashboard_payload() -> dict:
                     c_color = t_traj.get("cluster_color")
                     if not c_name:
                         if rel_score >= 0.66:
-                            c_name, c_color = "High risk", "#FF4757"
+                            c_name, c_color = "High risk", "#EF4444"
                         elif rel_score <= 0.33:
-                            c_name, c_color = "Low risk", "#3B82F6"
+                            c_name, c_color = "Low risk", "#10B981"
                         else:
-                            c_name, c_color = "Medium risk", "#A78BFA"
+                            c_name, c_color = "Medium risk", "#F97316"
 
                     outcomes[t_key] = {
                         "horizon": h_use,
@@ -2264,6 +2264,14 @@ def api_predict():
 app.register_blueprint(bp)
 if URL_PREFIX:
     app.add_url_rule("/api/health", endpoint="root_api_health", view_func=api_health)
+
+# Pre-warm Patient Dashboard scores at boot so first page open is instant (<20 ms)
+if __name__ != "__main__" or not CONFIG.DEBUG or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+    try:
+        _build_dashboard_payload()
+        print(f"[AIIDKIT] Pre-warmed Patient Dashboard ({len((_DASHBOARD_CACHE or {}).get('patients', []))} patients).")
+    except Exception as _dash_exc:
+        print(f"[AIIDKIT] Dashboard pre-warm skipped: {_dash_exc}")
 
 
 if __name__ == "__main__":

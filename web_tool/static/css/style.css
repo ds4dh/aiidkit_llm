@@ -27,10 +27,10 @@
   --swiss-red:      #E11D48;
 
   /* Semantic Risk Palette */
-  --risk-low:       #3B82F6;
-  --risk-mod:       #A78BFA;
-  --risk-high:      #F43F5E;
-  --risk-vhigh:     #E11D48;
+  --risk-low:       #10B981;
+  --risk-mod:       #F97316;
+  --risk-high:      #EF4444;
+  --risk-vhigh:     #DC2626;
   --color-risk-mod: #A78BFA;
 
   /* Text */
@@ -89,10 +89,10 @@ html[data-theme="light"] {
   --swiss-red:      #E11D48;
 
   /* Semantic Risk Colors */
-  --risk-low:       #2563EB;
-  --risk-mod:       #8B5CF6;
-  --risk-high:      #E11D48;
-  --risk-vhigh:     #BE123C;
+  --risk-low:       #059669;
+  --risk-mod:       #EA580C;
+  --risk-high:      #DC2626;
+  --risk-vhigh:     #B91C1C;
   --color-risk-mod: #8B5CF6;
 
   /* Crisp Charcoal Typography */
@@ -2051,8 +2051,8 @@ html[data-theme="dark"] .toggle-btn.active {
 
 .ward-dashboard-view {
   width: 100%;
-  min-height: calc(100vh - 64px);
-  padding: 20px 28px 48px;
+  min-height: calc(100vh - var(--header-h, 64px));
+  padding: calc(var(--header-h, 64px) + 22px) 28px 48px;
   background: var(--bg);
 }
 
@@ -2281,15 +2281,15 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 .ward-table tbody tr.row-tier-high td:first-child {
-  border-left-color: #FF4757;
+  border-left-color: #EF4444;
 }
 
 .ward-table tbody tr.row-tier-med td:first-child {
-  border-left-color: #A78BFA;
+  border-left-color: #F97316;
 }
 
 .ward-table tbody tr.row-tier-low td:first-child {
-  border-left-color: #3B82F6;
+  border-left-color: #10B981;
 }
 
 .ward-table tbody td:last-child {
@@ -2358,22 +2358,26 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 .ward-risk-pill.tier-high {
-  background: color-mix(in srgb, #FF4757 14%, transparent);
-  color: #FF4757;
-  border: 1px solid color-mix(in srgb, #FF4757 32%, transparent);
+  background: color-mix(in srgb, #EF4444 13%, transparent);
+  color: #DC2626;
+  border: 1px solid color-mix(in srgb, #EF4444 34%, transparent);
 }
 
 .ward-risk-pill.tier-med {
-  background: color-mix(in srgb, #A78BFA 14%, transparent);
-  color: #8B5CF6;
-  border: 1px solid color-mix(in srgb, #A78BFA 34%, transparent);
+  background: color-mix(in srgb, #F97316 13%, transparent);
+  color: #EA580C;
+  border: 1px solid color-mix(in srgb, #F97316 34%, transparent);
 }
 
 .ward-risk-pill.tier-low {
-  background: color-mix(in srgb, #3B82F6 13%, transparent);
-  color: #3B82F6;
-  border: 1px solid color-mix(in srgb, #3B82F6 30%, transparent);
+  background: color-mix(in srgb, #10B981 13%, transparent);
+  color: #059669;
+  border: 1px solid color-mix(in srgb, #10B981 32%, transparent);
 }
+
+:root[data-theme="dark"] .ward-risk-pill.tier-high { color: #F87171; }
+:root[data-theme="dark"] .ward-risk-pill.tier-med  { color: #FB923C; }
+:root[data-theme="dark"] .ward-risk-pill.tier-low  { color: #34D399; }
 
 .ward-inspect-btn {
   padding: 8px 14px;

@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.4') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.5') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -131,47 +131,17 @@
   -------------------------------------------------------- -->
   <section class="results-container">
 
-    <!-- Empty state (shown before first submission) — Modern Swiss Editorial Layout -->
+    <!-- Minimal placeholder when entering Detailed View for a custom patient -->
     <div id="empty-state" class="empty-state">
-      <div class="empty-inner">
-        <div class="empty-kicker">Clinical Decision Support</div>
-
-        <div class="empty-logo-container">
-          <img class="empty-icon" src="{{ url_for('static', filename='logo_graphics.png') }}" alt="AIIDKIT Logo" />
-          <div class="empty-text-brand">
-            <span class="empty-brand-title"><span class="logo-accent-blue">AIID</span><span class="logo-accent-teal">KIT</span></span>
-            <span class="empty-brand-tagline">Artificial Intelligence for<br>Improved Infectious<br>Diseases Outcomes</span>
-          </div>
-        </div>
-
-        <div class="empty-editorial-rule"></div>
-
-        <div class="empty-editorial-grid">
-          <div class="empty-editorial-col">
-            <h3 class="empty-title">Unified Post-Transplant Outcome &amp; Infection Risk Assessment</h3>
-            <p class="empty-body">
-              Quantitative decision support for kidney transplant recipients. Longitudinal clinical event sequences are encoded to estimate calibrated multi-horizon risk (30 days to 5 years) across bacterial, viral, and fungal pathogens, allograft loss, and mortality.
-            </p>
-          </div>
-
-          <div class="empty-instructions">
-            <div class="empty-instructions-header">Quick Start</div>
-            <ol class="swiss-protocol-list">
-              <li>
-                <span class="protocol-num">01</span>
-                <div class="protocol-text"><strong>Enter Patient Data</strong> — Add timed clinical events in the right-hand panel, upload a CSV/JSON trajectory, or load a reference profile (<em>High risk</em> / <em>Low risk</em>).</div>
-              </li>
-              <li>
-                <span class="protocol-num">02</span>
-                <div class="protocol-text"><strong>Analyse Patient</strong> — Compute calibrated risk probabilities across prediction horizons from 30 days through 5 years.</div>
-              </li>
-              <li>
-                <span class="protocol-num">03</span>
-                <div class="protocol-text"><strong>Review Insights</strong> — Explore event-level risk attributions, UMAP cohort trajectory, and stratified subgroup profiles.</div>
-              </li>
-            </ol>
-          </div>
-        </div>
+      <div class="empty-inner" style="max-width: 520px; text-align: center;">
+        <div class="empty-kicker">Custom Patient Input</div>
+        <h3 class="empty-title" style="margin-bottom: 10px;">Enter or Upload Clinical Events</h3>
+        <p class="empty-body" style="margin-bottom: 18px;">
+          Add baseline demographics, lab values, medications, or clinical events in the panel on the right, then click <strong>Analyse Patient</strong> — or select an existing patient from the Patient Dashboard.
+        </p>
+        <button type="button" class="ward-custom-btn" onclick="document.getElementById('view-tab-dashboard')?.click();">
+          ← Back to Patient Dashboard
+        </button>
       </div>
     </div>
 
@@ -448,8 +418,8 @@
   };
 </script>
 <script src="{{ url_for('static', filename='js/patient_form.js', v='7.2') }}"></script>
-<script src="{{ url_for('static', filename='js/charts.js', v='7.6') }}"></script>
-<script src="{{ url_for('static', filename='js/main.js', v='7.6') }}"></script>
+<script src="{{ url_for('static', filename='js/charts.js', v='7.7') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js', v='7.7') }}"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     window.AIIDKIT.init();
