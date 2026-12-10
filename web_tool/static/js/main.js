@@ -1106,8 +1106,8 @@ window.AIIDKIT = (() => {
       }
     });
 
-    document.getElementById('header-brand')?.addEventListener('click', resetAnalysis);
-    document.getElementById('header-new-patient-btn')?.addEventListener('click', resetAnalysis);
+    document.getElementById('header-brand')?.addEventListener('click', () => switchAppView('dashboard'));
+    document.getElementById('header-new-patient-btn')?.addEventListener('click', () => switchAppView('dashboard'));
     document.getElementById('reset-analysis-btn')?.addEventListener('click', resetAnalysis);
 
     document.getElementById('sidebar-collapsed-rail')?.addEventListener('click', () => setSidebarCollapsed(false, true));
@@ -1285,13 +1285,14 @@ window.AIIDKIT = (() => {
     }
 
     tbody.innerHTML = rows.map(p => {
+      const rowTier = p.max_score >= 0.66 ? 'row-tier-high' : (p.max_score <= 0.33 ? 'row-tier-low' : 'row-tier-med');
       const cells = cols.map(c => {
         const o = p.outcomes?.[c.task];
         if (!o) return '<td class="ward-outcome-cell">—</td>';
         const pct = (o.calibrated_risk * 100).toFixed(1) + '%';
         const score = Math.round(o.score * 100);
         const cls = _tierClass(o.cluster_name, o.score);
-        return `<td class="ward-outcome-cell" data-task="${_escHtml(c.task)}" data-horizon="${o.horizon}">
+        return `<td class="ward-outcome-cell">
           <span class="ward-risk-pill ${cls}" title="${_escHtml(c.label)} (${_escHtml(c.sublabel)}): ${pct} calibrated risk · score ${score}/100 (${_escHtml(o.cluster_name)})">
             <span class="pill-pct">${pct}</span>
             <span class="pill-score">${score}/100</span>
@@ -1299,24 +1300,20 @@ window.AIIDKIT = (() => {
         </td>`;
       }).join('');
 
-      return `<tr data-patient-id="${_escHtml(p.id)}">
+      return `<tr class="${rowTier}">
         <td>
           <div class="ward-patient-id">${_escHtml(p.name)}</div>
           <div class="ward-patient-profile">${_escHtml(p.profile)} · ${p.n_events} events</div>
         </td>
         <td><span class="ward-stage-badge">Day ${p.latest_fup}</span></td>
         ${cells}
-        <td style="text-align:right;"><button type="button" class="ward-inspect-btn">Inspect →</button></td>
+        <td style="text-align:right;"><button type="button" class="ward-inspect-btn" data-patient-id="${_escHtml(p.id)}">Analyse patient →</button></td>
       </tr>`;
     }).join('');
 
-    tbody.querySelectorAll('tr[data-patient-id]').forEach(tr => {
-      tr.addEventListener('click', (ev) => {
-        const pid = tr.dataset.patientId;
-        const td = ev.target.closest('td[data-task]');
-        const focusTask = td ? td.dataset.task : null;
-        const focusHorizon = td ? parseInt(td.dataset.horizon, 10) : null;
-        openDashboardPatient(pid, focusTask, focusHorizon);
+    tbody.querySelectorAll('button.ward-inspect-btn[data-patient-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        openDashboardPatient(btn.dataset.patientId, null, null);
       });
     });
   }

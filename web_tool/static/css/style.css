@@ -2044,10 +2044,15 @@ html[data-theme="dark"] .toggle-btn.active {
   box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
+.ward-dashboard-view.hidden,
+#detail-main-view.hidden {
+  display: none !important;
+}
+
 .ward-dashboard-view {
   width: 100%;
   min-height: calc(100vh - 64px);
-  padding: 24px 28px 40px;
+  padding: 20px 28px 48px;
   background: var(--bg);
 }
 
@@ -2056,29 +2061,104 @@ html[data-theme="dark"] .toggle-btn.active {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
-.ward-header-row {
+.ward-welcome-banner {
+  background: var(--panel-bg, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 20px;
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 14px;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+}
+
+.ward-welcome-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ward-welcome-logo {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.ward-welcome-kicker {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  margin-bottom: 2px;
 }
 
 .ward-title {
-  margin: 0 0 4px 0;
-  font-size: 1.32rem;
+  margin: 0;
+  font-size: 1.24rem;
   font-weight: 800;
   letter-spacing: -0.02em;
   color: var(--text);
 }
 
-.ward-subtitle {
-  margin: 0;
-  font-size: 0.82rem;
+.ward-welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.ward-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.77rem;
+  line-height: 1.4;
   color: var(--text-muted);
+}
+
+.ward-step strong {
+  color: var(--text);
+}
+
+.ward-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.ward-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 0;
+}
+
+.ward-controls-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ward-section-label {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text);
 }
 
 .ward-header-actions {
@@ -2094,7 +2174,7 @@ html[data-theme="dark"] .toggle-btn.active {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 11%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  padding: 5px 11px;
+  padding: 4px 10px;
   border-radius: 999px;
 }
 
@@ -2119,25 +2199,17 @@ html[data-theme="dark"] .toggle-btn.active {
   font-size: 0.8rem;
   font-weight: 700;
   font-family: inherit;
-  color: #ffffff;
-  background: var(--accent);
-  border: none;
+  color: var(--text);
+  background: var(--panel-bg, var(--surface));
+  border: 1px solid var(--border);
   border-radius: 8px;
   cursor: pointer;
-  transition: opacity 0.15s ease, transform 0.1s ease;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
 
 .ward-custom-btn:hover {
-  opacity: 0.92;
-  transform: translateY(-1px);
-}
-
-.ward-table-card {
-  background: var(--panel-bg, var(--surface));
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  overflow: hidden;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .ward-table-wrap {
@@ -2147,20 +2219,21 @@ html[data-theme="dark"] .toggle-btn.active {
 
 .ward-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0 10px;
   font-size: 0.82rem;
 }
 
 .ward-table thead th {
-  padding: 13px 14px;
+  padding: 6px 14px 4px;
   text-align: left;
-  font-size: 0.73rem;
+  font-size: 0.71rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-muted);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  background: transparent;
+  border: none;
   white-space: nowrap;
   user-select: none;
 }
@@ -2188,28 +2261,52 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 .ward-table tbody tr {
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-  transition: background 0.12s ease;
-}
-
-.ward-table tbody tr:last-child {
-  border-bottom: none;
-}
-
-.ward-table tbody tr:hover {
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  cursor: default;
 }
 
 .ward-table tbody td {
-  padding: 12px 14px;
+  padding: 14px 14px;
   vertical-align: middle;
   color: var(--text);
+  background: var(--panel-bg, var(--surface));
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.ward-table tbody td:first-child {
+  border-left: 4px solid var(--border);
+  border-top-left-radius: 12px;
+  border-bottom-left-radius: 12px;
+  padding-left: 16px;
+}
+
+.ward-table tbody tr.row-tier-high td:first-child {
+  border-left-color: #FF4757;
+}
+
+.ward-table tbody tr.row-tier-med td:first-child {
+  border-left-color: #A78BFA;
+}
+
+.ward-table tbody tr.row-tier-low td:first-child {
+  border-left-color: #3B82F6;
+}
+
+.ward-table tbody td:last-child {
+  border-right: 1px solid var(--border);
+  border-top-right-radius: 12px;
+  border-bottom-right-radius: 12px;
+  padding-right: 16px;
+}
+
+.ward-table tbody tr:hover td {
+  border-top-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-bottom-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 
 .ward-patient-id {
   font-weight: 800;
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   color: var(--text);
   display: flex;
   align-items: center;
@@ -2219,14 +2316,14 @@ html[data-theme="dark"] .toggle-btn.active {
 .ward-patient-profile {
   font-size: 0.74rem;
   color: var(--text-muted);
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
 .ward-stage-badge {
   display: inline-block;
   font-size: 0.72rem;
   font-weight: 700;
-  padding: 3px 8px;
+  padding: 4px 9px;
   border-radius: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -2242,17 +2339,12 @@ html[data-theme="dark"] .toggle-btn.active {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  min-width: 78px;
+  min-width: 76px;
   padding: 5px 10px;
   border-radius: 8px;
   font-weight: 700;
   line-height: 1.2;
-  transition: transform 0.1s ease, box-shadow 0.12s ease;
-}
-
-.ward-risk-pill:hover {
-  transform: scale(1.04);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  cursor: default;
 }
 
 .ward-risk-pill .pill-pct {
@@ -2262,43 +2354,46 @@ html[data-theme="dark"] .toggle-btn.active {
 
 .ward-risk-pill .pill-score {
   font-size: 0.66rem;
-  opacity: 0.85;
+  opacity: 0.82;
 }
 
 .ward-risk-pill.tier-high {
-  background: color-mix(in srgb, #FF4757 15%, transparent);
+  background: color-mix(in srgb, #FF4757 14%, transparent);
   color: #FF4757;
-  border: 1px solid color-mix(in srgb, #FF4757 35%, transparent);
+  border: 1px solid color-mix(in srgb, #FF4757 32%, transparent);
 }
 
 .ward-risk-pill.tier-med {
-  background: color-mix(in srgb, #A78BFA 15%, transparent);
+  background: color-mix(in srgb, #A78BFA 14%, transparent);
   color: #8B5CF6;
-  border: 1px solid color-mix(in srgb, #A78BFA 38%, transparent);
+  border: 1px solid color-mix(in srgb, #A78BFA 34%, transparent);
 }
 
 .ward-risk-pill.tier-low {
-  background: color-mix(in srgb, #3B82F6 14%, transparent);
+  background: color-mix(in srgb, #3B82F6 13%, transparent);
   color: #3B82F6;
-  border: 1px solid color-mix(in srgb, #3B82F6 32%, transparent);
+  border: 1px solid color-mix(in srgb, #3B82F6 30%, transparent);
 }
 
 .ward-inspect-btn {
-  padding: 6px 11px;
-  font-size: 0.74rem;
+  padding: 8px 14px;
+  font-size: 0.76rem;
   font-weight: 700;
   font-family: inherit;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  border-radius: 7px;
+  color: #ffffff;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
+  transition: opacity 0.14s ease, transform 0.1s ease, box-shadow 0.14s ease;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 .ward-inspect-btn:hover {
-  background: var(--accent);
-  color: #ffffff;
+  opacity: 0.92;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 .ward-loading-cell {
@@ -2306,4 +2401,12 @@ html[data-theme="dark"] .toggle-btn.active {
   padding: 36px 16px !important;
   color: var(--text-muted);
   font-style: italic;
+  border-radius: 12px !important;
+  border: 1px solid var(--border) !important;
+}
+
+@media (max-width: 960px) {
+  .ward-welcome-steps {
+    grid-template-columns: 1fr;
+  }
 }
