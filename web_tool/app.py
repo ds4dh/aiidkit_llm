@@ -184,17 +184,65 @@ def _estimate_numeric_from_bin(attr: str, raw_val) -> float | None:
     return None
 
 
+_DYNAMIC_TPX_INFO_ATTRS = frozenset({
+    "Waitlist start",
+    "Transplant event",
+    "Waitlist removal",
+    "Hospital admission",
+    "Hospital discharge",
+    "Hosp. stay duration so far (days)",
+})
+
+
 def _augment_causal_landmark_events(evs_f: list[dict], fup_day: float) -> list[dict]:
     """Append strictly causal derived landmark tokens matching `src/data/dynamic_store.py`.
 
     Uses ONLY events already truncated to `days_since_tpx <= fup_day` (zero future leakage):
       - `Patient vitals / Transplant age (years)`
       - `Patient vitals / Patient age (years)` (when baseline age is known)
+      - `Transplant info / Hosp. stay duration so far (days)` (from Hospital admission/discharge)
       - `Active medication / Active (<category>)` for medications started <= fup_day and not stopped <= fup_day
     """
     fup_d = max(0.0, float(fup_day))
     elapsed_years = fup_d / 365.25
-    out = list(evs_f)
+
+    # Detect causal hospitalization span (admission <= fup_d, discharge <= fup_d if discharged)
+    hosp_adm_days = [
+        float(e.get("days_since_tpx", 0.0))
+        for e in evs_f
+        if e.get("entity") == "Transplant info" and e.get("attribute") == "Hospital admission"
+    ]
+    hosp_dis_days = [
+        float(e.get("days_since_tpx", 0.0))
+        for e in evs_f
+        if e.get("entity") == "Transplant info" and e.get("attribute") == "Hospital discharge"
+    ]
+    has_hosp_bounds = bool(hosp_adm_days or hosp_dis_days)
+
+    out = []
+    for e in evs_f:
+        if e.get("attribute") == "Hosp. stay duration so far (days)":
+            if has_hosp_bounds:
+                continue  # recompute causally at fup_d below (matches dynamic_store.py)
+            # Legacy CSV without admission/discharge: anchor existing duration token at fup_d
+            e_copy = dict(e)
+            e_copy["days_since_tpx"] = fup_d
+            out.append(e_copy)
+        else:
+            out.append(e)
+
+    if has_hosp_bounds:
+        hs = min(hosp_adm_days) if hosp_adm_days else 0.0
+        he = min(hosp_dis_days) if hosp_dis_days else None
+        eff_end = fup_d if (he is None or he > fup_d) else he
+        dur_days = 0 if eff_end < hs else int(round(eff_end - hs))
+        out.append({
+            "days_since_tpx": fup_d,
+            "entity": "Transplant info",
+            "attribute": "Hosp. stay duration so far (days)",
+            "value": str(dur_days),
+            "_derived": True,
+        })
 
     has_tpx_age = any(
         e.get("attribute") == "Transplant age (years)" and float(e.get("days_since_tpx", -1)) == fup_d
@@ -266,6 +314,7 @@ def _augment_causal_landmark_events(evs_f: list[dict], fup_day: float) -> list[d
                 "value": drug,
                 "_derived": True,
             })
+    out.sort(key=lambda e: float(e.get("days_since_tpx", 0.0)))
     return out
 
 
@@ -299,8 +348,8 @@ def _build_inference_sample(
 
     static_ents = STATIC_ENTITY_SET | {"Patient", "Donor"}
     def _is_static_row(e: dict) -> bool:
-        if e.get("attribute") == "Hosp. stay duration so far (days)":
-            return False  # dynamic landmark token in dynamic_store.py when separate_static=True
+        if e.get("entity") == "Transplant info" and e.get("attribute") in _DYNAMIC_TPX_INFO_ATTRS:
+            return False  # dynamic timed/landmark tokens in dynamic_store.py when separate_static=True
         return e.get("entity") in static_ents
 
     st_idx = [i for i, e in enumerate(raw_events) if _is_static_row(e)]

@@ -1756,8 +1756,8 @@ html[data-theme="dark"] .toggle-btn.active {
   border-left: 3px solid var(--risk-high);
 }
 .profile-trait-card.neg {
-  background: color-mix(in srgb, var(--accent) 7%, var(--bg-mid));
-  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--risk-low) 7%, var(--bg-mid));
+  border-left: 3px solid var(--risk-low);
 }
 
 /* Neutral Timeline Graph Hint Badge */
