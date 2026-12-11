@@ -145,44 +145,52 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-/* ---- Loading Overlay ------------------------------------------- */
+/* ---- Non-Blocking Top Loading Pill (Zero Blur) ---------------- */
 .loading-overlay {
   position: fixed;
-  inset: 0;
-  background: var(--overlay-bg);
-  backdrop-filter: blur(6px);
+  top: calc(var(--header-h, 64px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: transparent;
+  backdrop-filter: none;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 9999;
-  transition: opacity 0.25s ease;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
 }
 .hidden { display: none !important; }
 
 .loading-spinner {
-  text-align: center;
-  padding: 24px 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
   background: var(--bg-mid);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
 .spinner-ring {
-  width: 36px;
-  height: 36px;
-  border: 2.5px solid var(--border);
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--border);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-  margin: 0 auto 12px;
+  animation: spin 0.75s linear infinite;
+  margin: 0;
+  flex-shrink: 0;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .loading-text {
-  font-size: 0.84rem;
-  color: var(--text-muted);
-  font-weight: 500;
+  font-size: 0.76rem;
+  color: var(--text);
+  font-weight: 600;
+  margin: 0;
+  white-space: nowrap;
 }
 
 /* ---- Toast Notifications --------------------------------------- */
@@ -2258,19 +2266,19 @@ html[data-theme="dark"] .toggle-btn.active {
 .ward-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
 }
 
 .ward-table thead th {
-  padding: 9px 12px;
+  padding: 6px 10px;
   text-align: left;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--text-muted);
   background: var(--surface);
-  border-bottom: 2px solid var(--border);
+  border-bottom: 1.5px solid var(--border);
   white-space: nowrap;
   user-select: none;
 }
@@ -2288,19 +2296,19 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 .ward-col-sub {
-  display: block;
-  font-size: 0.63rem;
+  display: inline;
+  font-size: 0.62rem;
   font-weight: 600;
-  opacity: 0.75;
+  opacity: 0.72;
   text-transform: none;
   letter-spacing: 0;
-  margin-top: 1px;
+  margin-left: 3px;
 }
 
 .ward-table tbody tr {
   border-bottom: 1px solid var(--border);
   cursor: default;
-  transition: background 0.1s ease;
+  transition: background 0.08s ease;
 }
 
 .ward-table tbody tr:last-child {
@@ -2308,18 +2316,19 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 .ward-table tbody tr:hover {
-  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
 .ward-table tbody td {
-  padding: 8px 12px;
+  padding: 4px 10px;
   vertical-align: middle;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .ward-table tbody td:first-child {
   border-left: 3px solid var(--border);
-  padding-left: 12px;
+  padding-left: 10px;
 }
 
 .ward-table tbody tr.row-tier-high td:first-child {
@@ -2334,35 +2343,45 @@ html[data-theme="dark"] .toggle-btn.active {
   border-left-color: #10B981;
 }
 
+.ward-patient-cell {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 440px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ward-patient-id {
   font-weight: 800;
-  font-size: 0.82rem;
+  font-size: 0.77rem;
   font-variant-numeric: tabular-nums;
   color: var(--text);
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-shrink: 0;
 }
 
 .ward-patient-meta {
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   font-weight: 600;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .ward-patient-profile {
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   color: var(--text-muted);
-  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ward-stage-badge {
   display: inline-block;
-  font-size: 0.71rem;
+  font-size: 0.69rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  padding: 2px 7px;
-  border-radius: 3px;
+  padding: 1px 6px;
+  border-radius: 2px;
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
@@ -2375,25 +2394,26 @@ html[data-theme="dark"] .toggle-btn.active {
 
 .ward-risk-pill {
   display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 70px;
-  padding: 3px 8px;
-  border-radius: 3px;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  min-width: 72px;
+  padding: 2px 7px;
+  border-radius: 2px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  line-height: 1.18;
+  line-height: 1.25;
   cursor: default;
 }
 
 .ward-risk-pill .pill-pct {
-  font-size: 0.79rem;
+  font-size: 0.74rem;
   font-weight: 800;
 }
 
 .ward-risk-pill .pill-score {
-  font-size: 0.64rem;
-  opacity: 0.82;
+  font-size: 0.63rem;
+  opacity: 0.76;
 }
 
 .ward-risk-pill.tier-high {
@@ -2419,14 +2439,14 @@ html[data-theme="dark"] .toggle-btn.active {
 :root[data-theme="dark"] .ward-risk-pill.tier-low  { color: #34D399; }
 
 .ward-inspect-btn {
-  padding: 5px 11px;
-  font-size: 0.73rem;
+  padding: 3px 9px;
+  font-size: 0.7rem;
   font-weight: 700;
   font-family: inherit;
   color: #ffffff;
   background: var(--accent);
   border: 1px solid var(--accent);
-  border-radius: 3px;
+  border-radius: 2px;
   cursor: pointer;
   white-space: nowrap;
   transition: opacity 0.12s ease;

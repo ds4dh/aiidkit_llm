@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.6') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.7') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -87,9 +87,9 @@
         </div>
       </div>
       <div class="ward-welcome-steps">
-        <div class="ward-step"><span class="ward-step-num">01</span><span><strong>Browse cohort</strong> — Compare calibrated risk across infections, graft loss, and mortality.</span></div>
-        <div class="ward-step"><span class="ward-step-num">02</span><span><strong>Analyse patient</strong> — Click <em>Analyse patient</em> on any row for full timeline, IG attributions, and UMAP.</span></div>
-        <div class="ward-step"><span class="ward-step-num">03</span><span><strong>Custom input</strong> — Use <em>+ Custom Patient</em> to enter or upload a new patient sequence.</span></div>
+        <div class="ward-step"><span class="ward-step-num">01</span><span><strong>Review your cohort</strong> — Compare estimated post-transplant risks across infections, graft survival, and mortality at a glance.</span></div>
+        <div class="ward-step"><span class="ward-step-num">02</span><span><strong>Inspect a patient</strong> — Click <em>Analyse</em> on any row to examine individual clinical risk factors, risk evolution over time, and similar patients.</span></div>
+        <div class="ward-step"><span class="ward-step-num">03</span><span><strong>Assess a new patient</strong> — Use <em>+ Custom Patient</em> to enter or upload a patient's medical history for an immediate risk evaluation.</span></div>
       </div>
     </div>
 
@@ -98,8 +98,8 @@
       <div class="ward-controls-left">
         <span class="ward-section-label">Ward Cohort</span>
         <span id="ward-count-badge" class="ward-count-badge">Loading…</span>
-        <span class="ward-source-pill" title="Demo uses synthetic trajectories scored against de-identified reference embeddings; ready to connect to STCS inside a hospital intranet.">
-          Synthetic · STCS-Ready
+        <span class="ward-source-pill" title="Demonstration cohort of synthetic transplant profiles. Designed to connect directly to hospital/STCS clinical databases in future deployment.">
+          Synthetic Demo · STCS-Ready
         </span>
       </div>
       <div class="ward-header-actions">
@@ -444,7 +444,7 @@
 </script>
 <script src="{{ url_for('static', filename='js/patient_form.js', v='7.2') }}"></script>
 <script src="{{ url_for('static', filename='js/charts.js', v='7.8') }}"></script>
-<script src="{{ url_for('static', filename='js/main.js', v='7.9') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js', v='8.0') }}"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     window.AIIDKIT.init();

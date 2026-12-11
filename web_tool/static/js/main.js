@@ -1351,22 +1351,25 @@ window.AIIDKIT = (() => {
         const score = Math.round(o.score * 100);
         const cls = _tierClass(o.cluster_name, o.score);
         return `<td class="ward-outcome-cell">
-          <span class="ward-risk-pill ${cls}" title="${_escHtml(c.label)} (${_escHtml(c.sublabel)}): ${pct} calibrated risk · score ${score}/100 (${_escHtml(o.cluster_name)})">
+          <span class="ward-risk-pill ${cls}" title="${_escHtml(c.label)} (${_escHtml(c.sublabel)}): ${pct} estimated risk · score ${score}/100 (${_escHtml(o.cluster_name)})">
             <span class="pill-pct">${pct}</span>
-            <span class="pill-score">${score}/100</span>
+            <span class="pill-score">(${score})</span>
           </span>
         </td>`;
       }).join('');
 
-      const metaBits = [p.sex, p.donor_type, p.cmv_serology ? `CMV ${p.cmv_serology}` : ''].filter(x => x && x !== '—').join(' · ');
+      const metaBits = [p.sex ? p.sex[0] : '', p.donor_type, p.cmv_serology ? `CMV ${p.cmv_serology}` : ''].filter(x => x && x !== '—').join(' · ');
       return `<tr class="${rowTier}">
         <td>
-          <div class="ward-patient-id">${_escHtml(p.name)} <span class="ward-patient-meta">${_escHtml(metaBits)}</span></div>
-          <div class="ward-patient-profile">${_escHtml(p.profile)}</div>
+          <div class="ward-patient-cell" title="${_escHtml(p.name)} — ${_escHtml(p.profile)}">
+            <span class="ward-patient-id">${_escHtml(p.name)}</span>
+            <span class="ward-patient-meta">${_escHtml(metaBits)}</span>
+            <span class="ward-patient-profile">${_escHtml(p.profile)}</span>
+          </div>
         </td>
         <td><span class="ward-stage-badge">Day ${p.latest_fup}</span></td>
         ${cells}
-        <td style="text-align:right;"><button type="button" class="ward-inspect-btn" data-patient-id="${_escHtml(p.id)}">Analyse patient →</button></td>
+        <td style="text-align:right;"><button type="button" class="ward-inspect-btn" data-patient-id="${_escHtml(p.id)}">Analyse →</button></td>
       </tr>`;
     }).join('');
 
