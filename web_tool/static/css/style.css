@@ -1193,12 +1193,12 @@ html[data-theme="dark"] .tab-btn.active {
 
 /* ---- Risk Status Badge ---------------------------------------- */
 .risk-badge {
-  font-size: 0.66rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.01em;
   padding: 4px 10px;
   border-radius: var(--radius-sm);
-  text-transform: uppercase;
+  white-space: nowrap;
 }
 .badge-low   { background: color-mix(in srgb, var(--risk-low) 14%, transparent);   color: var(--risk-low);   border: 1px solid color-mix(in srgb, var(--risk-low) 30%, transparent); }
 .badge-mod   { background: color-mix(in srgb, var(--risk-mod) 14%, transparent);   color: var(--risk-mod);   border: 1px solid color-mix(in srgb, var(--risk-mod) 30%, transparent); }
@@ -1209,10 +1209,10 @@ html[data-theme="dark"] .tab-btn.active {
   font-size: 0.78rem;
   color: var(--text);
   line-height: 1.55;
-  padding: 10px 14px;
+  padding: 11px 14px;
   min-height: 54px;
-  display: flex;
-  align-items: center;
+  text-align: justify;
+  text-justify: inter-word;
   background: var(--surface);
   border-radius: var(--radius-sm);
   border-left: 3px solid var(--accent);
@@ -1268,14 +1268,17 @@ html[data-theme="dark"] .tab-btn.active {
 .fup-slider-top {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 10px 14px;
+  width: 100%;
 }
 .fup-bar-outcome-group {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1 1 280px;
+  min-width: 0;
 }
 .task-select-topbar {
   font-size: 0.76rem;
@@ -1283,6 +1286,9 @@ html[data-theme="dark"] .tab-btn.active {
   padding: 4px 10px;
   border-color: var(--border-strong);
   background: var(--surface);
+  flex: 1 1 auto;
+  max-width: 280px;
+  min-width: 0;
 }
 .fup-bar-divider {
   width: 1px;
@@ -2586,6 +2592,30 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 @media (max-width: 768px) {
+  .fup-slider-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .fup-bar-outcome-group,
+  .fup-bar-horizon-group,
+  .fup-slider-title-group {
+    width: 100%;
+    flex: none;
+  }
+  .task-select-topbar {
+    flex: 1;
+    max-width: none;
+    width: 100%;
+  }
+  .topbar-horizon-pills {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  }
+  .topbar-horizon-pill {
+    text-align: center;
+  }
   .ward-controls-bar {
     flex-direction: column;
     align-items: stretch;
