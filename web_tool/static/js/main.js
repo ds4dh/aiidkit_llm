@@ -413,7 +413,7 @@ window.AIIDKIT = (() => {
                 state.showTrajectory,
                 (clickedFup) => setSelectedFup(clickedFup)
               );
-              C.updateHistogramWithPatient(activePred.risk_score);
+              C.updateHistogramWithPatient(activePred.risk_score, activePred.risk_category);
               C.highlightCluster(activePred.cluster);
               const tlCtx = _getUnifiedTimelineContext();
               if (tlCtx && tlCtx.fullEvents.length) {
@@ -974,7 +974,7 @@ window.AIIDKIT = (() => {
       const allHDists = _getAllCohortDistributionsForTask(state.selectedTask);
       C.updateHistogramData(activeCohort.risk_distribution, state.selectedTask, allHDists);
       if (activePred) {
-        C.updateHistogramWithPatient(activePred.risk_score);
+        C.updateHistogramWithPatient(activePred.risk_score, activePred.risk_category);
       }
       C.updateClusterProfiles(activeCohort.cluster_profiles);
       if (activePred) {

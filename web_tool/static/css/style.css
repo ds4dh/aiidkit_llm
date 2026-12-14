@@ -2076,6 +2076,10 @@ html[data-theme="dark"] .toggle-btn.active {
 @media (max-width: 640px) {
   .results-container { padding: 10px; }
   .panel { padding: 12px 14px; }
+  .panel-header { gap: 4px 6px; padding-bottom: 8px; margin-bottom: 10px; }
+  .panel-title { font-size: 0.80rem; }
+  .umap-toggle-group .toggle-btn,
+  .timeline-toggle-group .toggle-btn { padding: 3px 6px; font-size: 0.66rem; }
   .header-inner { gap: 6px; padding: 0 10px; }
   .brand-logo { width: 24px; height: 24px; }
   .brand-title { font-size: 1.05rem; }

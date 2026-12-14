@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='7.4') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='7.5') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -227,7 +227,6 @@
             <h3 id="assessment-panel-title" class="panel-title">Infection risk assessment</h3>
             <span class="panel-help-btn" tabindex="0" data-tooltip="Displays the patient's relative risk score (0–100) and Platt-calibrated probability across every prediction horizon supported by the active model.">?</span>
             <span id="assessment-task-badge" class="fup-stage-pill fup-stage-pill-subtle" title="Currently selected target outcome">All Bacteria (General)</span>
-            <span id="risk-badge" class="risk-badge badge-low" style="margin-left: auto;">Low risk</span>
           </div>
 
           <!-- Top Row: Metrics side-by-side -->
@@ -301,8 +300,8 @@
             <span class="panel-help-btn" tabindex="0" data-tooltip="Visualizes where this patient sits relative to reference transplant patients observed up to the same post-transplant follow-up landmark. Use the top slider to scrub through earlier post-transplant stages and inspect the patient's trajectory.">?</span>
             <div class="umap-toggle-group">
               <button id="umap-toggle-cluster" class="toggle-btn active" title="Color by subgroup">Subgroup</button>
-              <button id="umap-toggle-risk"    class="toggle-btn"        title="Color by risk score">Risk score</button>
-              <button id="umap-toggle-imminence" class="toggle-btn"     title="Color by event imminence">Event imminence</button>
+              <button id="umap-toggle-risk"    class="toggle-btn"        title="Color by risk score">Risk</button>
+              <button id="umap-toggle-imminence" class="toggle-btn"     title="Color by event imminence">Imminence</button>
             </div>
           </div>
 
@@ -441,8 +440,8 @@
   };
 </script>
 <script src="{{ url_for('static', filename='js/patient_form.js', v='7.2') }}"></script>
-<script src="{{ url_for('static', filename='js/charts.js', v='7.9') }}"></script>
-<script src="{{ url_for('static', filename='js/main.js', v='8.2') }}"></script>
+<script src="{{ url_for('static', filename='js/charts.js', v='8.0') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js', v='8.3') }}"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     window.AIIDKIT.init();

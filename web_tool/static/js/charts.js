@@ -939,8 +939,16 @@ window.AIIDKIT_CHARTS = (() => {
         const badgeFontPx = _scaledPx(0.62);
         ctx.font = `700 ${badgeFontPx}px Inter, sans-serif`;
         ctx.textBaseline = 'alphabetic';
-        const text = 'Active Patient';
+        const cat = pluginOptions.riskCategory || '';
+        const text = cat ? `Active patient · ${cat}` : 'Active patient';
         const textWidth = ctx.measureText(text).width;
+
+        // Semantic accent for risk tier inside the active-patient callout
+        const catLow = cat.toLowerCase();
+        const tierCol = catLow.includes('high') ? '#EF4444'
+          : (catLow.includes('med') || catLow.includes('mod')) ? '#D97706'
+          : catLow.includes('low') ? '#10B981'
+          : textCol;
 
         // 3. Compute badge dimensions and position
         const rectW = textWidth + 14;
@@ -968,10 +976,21 @@ window.AIIDKIT_CHARTS = (() => {
         ctx.strokeStyle = borderCol;
         ctx.stroke();
 
-        // 5. Draw text inside badge
-        ctx.fillStyle = textCol;
-        ctx.textAlign = 'center';
-        ctx.fillText(text, rectX + rectW / 2, rectY + 11);
+        // 5. Draw text inside badge (Active patient in blue, tier in semantic color)
+        if (cat) {
+          const prefix = 'Active patient · ';
+          const pW = ctx.measureText(prefix).width;
+          const startX = rectX + (rectW - textWidth) / 2;
+          ctx.textAlign = 'left';
+          ctx.fillStyle = textCol;
+          ctx.fillText(prefix, startX, rectY + 11);
+          ctx.fillStyle = tierCol;
+          ctx.fillText(cat, startX + pW, rectY + 11);
+        } else {
+          ctx.fillStyle = textCol;
+          ctx.textAlign = 'center';
+          ctx.fillText(text, rectX + rectW / 2, rectY + 11);
+        }
 
         // 6. Draw pointer triangle (pointing from bottom of badge to the dashed line)
         ctx.beginPath();
@@ -1003,9 +1022,9 @@ window.AIIDKIT_CHARTS = (() => {
     });
   }
 
-  function updateHistogramWithPatient(riskScore) {
+  function updateHistogramWithPatient(riskScore, riskCategory = '') {
     if (!_histChart) return;
-    _histChart.options.plugins.histLine = { riskScore: riskScore };
+    _histChart.options.plugins.histLine = { riskScore: riskScore, riskCategory: riskCategory || '' };
     _histChart.update('none');
   }
 
