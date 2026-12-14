@@ -1183,8 +1183,8 @@ window.AIIDKIT_CHARTS = (() => {
       `border:1px solid ${meta.border}`,
       `background:${meta.bg}`,
       'color:var(--text-primary)',
-      'font-size:0.74rem',
-      'font-weight:500',
+      'font-size:0.76rem',
+      'font-weight:600',
       'white-space:nowrap',
     ].join(';');
     pill.title = `Active patient belongs to the ${meta.label} subgroup.`;
