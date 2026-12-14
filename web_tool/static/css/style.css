@@ -1214,6 +1214,8 @@ html[data-theme="dark"] .tab-btn.active {
   min-height: 54px;
   text-align: justify;
   text-justify: inter-word;
+  hyphens: auto;
+  -webkit-hyphens: auto;
   background: var(--surface);
   border-radius: var(--radius-sm);
   border-left: 3px solid var(--accent);
@@ -2239,8 +2241,16 @@ html[data-theme="dark"] .toggle-btn.active {
   align-items: flex-start;
   gap: 8px;
   font-size: 0.76rem;
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text-muted);
+}
+
+.ward-step > span:last-child {
+  flex: 1;
+  text-align: justify;
+  text-justify: inter-word;
+  hyphens: auto;
+  -webkit-hyphens: auto;
 }
 
 .ward-step strong {
