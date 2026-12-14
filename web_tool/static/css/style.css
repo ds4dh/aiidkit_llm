@@ -1994,12 +1994,17 @@ html[data-theme="dark"] .toggle-btn.active {
 @media (max-width: 640px) {
   .results-container { padding: 10px; }
   .panel { padding: 12px 14px; }
-  .brand-title { font-size: 1.15rem; }
-  .header-right { gap: 6px; }
-  .header-nav-tabs { gap: 4px; }
-  .header-nav-tab { padding: 5px 9px; font-size: 0.72rem; }
+  .header-inner { gap: 6px; padding: 0 10px; }
+  .brand-logo { width: 24px; height: 24px; }
+  .brand-title { font-size: 1.05rem; }
+  .header-view-tabs { gap: 2px; padding: 2px; }
+  .view-tab-btn { padding: 5px 8px; font-size: 0.72rem; gap: 4px; }
+  .view-tab-btn svg { width: 13px; height: 13px; }
+  .header-right { gap: 5px; }
+  .theme-toggle-btn { padding: 6px 8px; gap: 0; }
+  .theme-toggle-btn span { display: none; }
   .row-charts > .panel { min-height: 350px; }
-  .ward-dashboard-view { padding: calc(var(--header-h, 64px) + 14px) 10px 28px; }
+  .ward-dashboard-view { padding: calc(var(--header-h, 64px) + 12px) 10px 28px; }
   .ward-welcome-header { flex-direction: column; align-items: flex-start; gap: 6px; }
   .ward-toolbar { flex-direction: column; align-items: stretch; }
   .ward-filter-group { flex-wrap: wrap; }
@@ -2282,6 +2287,7 @@ html[data-theme="dark"] .toggle-btn.active {
 .ward-table-wrap {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--panel-bg, var(--surface));
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -2490,5 +2496,47 @@ html[data-theme="dark"] .toggle-btn.active {
 @media (max-width: 960px) {
   .ward-welcome-steps {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Mobile & tablet table ergonomics: keep Analyse action sticky on the right */
+@media (max-width: 1024px) {
+  .ward-table thead th:last-child,
+  .ward-table tbody td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    background: var(--bg-mid);
+    box-shadow: -6px 0 10px -4px rgba(0, 0, 0, 0.14);
+  }
+  .ward-table thead th:last-child {
+    background: var(--surface);
+    z-index: 3;
+  }
+  .ward-table tbody tr:hover td:last-child {
+    background: var(--surface);
+  }
+}
+
+@media (max-width: 768px) {
+  .ward-patient-cell {
+    max-width: 150px;
+    gap: 5px;
+  }
+  .ward-patient-profile {
+    display: none;
+  }
+  .ward-table thead th,
+  .ward-table tbody td {
+    padding: 5px 7px;
+  }
+  .ward-risk-pill {
+    min-width: 60px;
+    padding: 2px 5px;
+    gap: 3px;
+  }
+  .ward-inspect-btn {
+    padding: 4px 8px;
+    font-size: 0.70rem;
   }
 }

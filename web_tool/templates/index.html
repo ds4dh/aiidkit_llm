@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='6.9') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='7.0') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -53,11 +53,11 @@
     <nav class="header-view-tabs" aria-label="Workspace views">
       <button id="view-tab-dashboard" class="view-tab-btn active" type="button" title="Multi-patient cohort overview dashboard">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-        <span>Patient Dashboard</span>
+        <span>Patients</span>
       </button>
       <button id="view-tab-detail" class="view-tab-btn" type="button" title="Detailed single-patient clinical analysis">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        <span>Detailed View</span>
+        <span>Analysis</span>
       </button>
     </nav>
 
