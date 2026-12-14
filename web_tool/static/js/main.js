@@ -988,7 +988,8 @@ window.AIIDKIT = (() => {
     state.predictionsByDomain = { [activeDom]: {} };
     state.trajectoriesByDomain = {};
 
-    const loadToast = showToast('Analysing patient sequence…', 'loading', 0);
+    const wasAlreadyLoading = !document.getElementById('loading-overlay')?.classList.contains('hidden');
+    if (!wasAlreadyLoading) showLoading('Analysing patient…');
 
     try {
       const [, result] = await Promise.all([
@@ -996,7 +997,6 @@ window.AIIDKIT = (() => {
         submitPrediction(events, state.selectedHorizon, autoFup, state.selectedTask, autoFup, false),
       ]);
       if (state.bgFetchToken !== currentToken) {
-        loadToast?.remove();
         return;
       }
 
@@ -1008,12 +1008,7 @@ window.AIIDKIT = (() => {
       showResults();
       applyActiveTaskAndHorizon(false);
 
-      if (loadToast) {
-        loadToast.style.cssText += 'opacity:0;transform:translateX(40px);transition:opacity 0.3s,transform 0.3s;';
-        setTimeout(() => loadToast.remove(), 350);
-      }
-
-      showToast('Analysis updated!', 'success');
+      showToast('Analysis ready', 'success', 2600);
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
       const priorFups = fupSteps.filter(f => f < autoFup).sort((a, b) => b - a);
@@ -1023,9 +1018,10 @@ window.AIIDKIT = (() => {
         );
       }
     } catch (err) {
-      loadToast?.remove();
       showToast(`Analysis failed: ${err.message}`, 'error');
       console.error('[AIIDKIT] Prediction error:', err);
+    } finally {
+      if (!wasAlreadyLoading) hideLoading();
     }
   }
 
