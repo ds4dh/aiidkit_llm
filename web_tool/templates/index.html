@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='7.0') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='7.1') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -204,13 +204,14 @@
             </select>
           </div>
           <span class="fup-bar-divider" aria-hidden="true"></span>
+          <div class="fup-bar-horizon-group">
+            <h3 class="panel-title">Horizon</h3>
+            <div id="topbar-horizon-pills" class="topbar-horizon-pills" role="group" aria-label="Prediction horizon"></div>
+          </div>
+          <span class="fup-bar-divider" aria-hidden="true"></span>
           <div class="fup-slider-title-group">
             <h3 class="panel-title">Post-transplant follow-up stage</h3>
-            <span class="panel-help-btn" tabindex="0" data-tooltip="Scrub across post-transplant landmarks (0d, 30d, 60d, …) to inspect how the patient's predicted risk, clinical event attributions, UMAP cohort trajectory, and subgroup comparison evolve over time.">?</span>
-            <span id="fup-slider-val-badge" class="fup-stage-pill">Day 60</span>
-          </div>
-          <div class="fup-slider-right-controls">
-            <span id="fup-bg-status" class="fup-bg-status ready">✓ Trajectory ready</span>
+            <span class="panel-help-btn" tabindex="0" data-tooltip="Scrub across post-transplant landmarks (0d, 30d, 60d, …) to inspect how the patient's predicted risk, clinical event attributions, cohort position, and subgroup comparison evolve over time. Green dots indicate stages ready to inspect.">?</span>
           </div>
         </div>
         <div class="fup-slider-track-wrap">
@@ -444,7 +445,7 @@
 </script>
 <script src="{{ url_for('static', filename='js/patient_form.js', v='7.2') }}"></script>
 <script src="{{ url_for('static', filename='js/charts.js', v='7.8') }}"></script>
-<script src="{{ url_for('static', filename='js/main.js', v='8.0') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js', v='8.1') }}"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     window.AIIDKIT.init();

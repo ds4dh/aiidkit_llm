@@ -1291,6 +1291,44 @@ html[data-theme="dark"] .tab-btn.active {
   margin: 0 4px;
   flex-shrink: 0;
 }
+.fup-bar-horizon-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.topbar-horizon-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+}
+.topbar-horizon-pill {
+  padding: 3px 9px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.topbar-horizon-pill:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.topbar-horizon-pill.active {
+  background: var(--accent);
+  color: #FFFFFF;
+  font-weight: 700;
+}
 .fup-slider-title-group {
   display: flex;
   align-items: center;
@@ -1432,15 +1470,19 @@ html[data-theme="dark"] .tab-btn.active {
   font-weight: 700;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
-.fup-tick-btn.cached::after {
+.fup-tick-btn::after {
   content: '';
   display: inline-block;
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--risk-low);
+  background: var(--border-strong);
   margin-left: 3px;
   vertical-align: middle;
+  transition: background 0.2s ease;
+}
+.fup-tick-btn.cached::after {
+  background: var(--risk-low);
 }
 
 .umap-toggle-group,
@@ -1971,6 +2013,10 @@ html[data-theme="dark"] .toggle-btn.active {
   }
 }
 
+@media (max-width: 1120px) {
+  .fup-bar-divider { display: none; }
+}
+
 @media (max-width: 900px) {
   :root { --sidebar-w: 100%; }
   .toast-container { left: 50%; max-width: 90vw; }
@@ -1981,6 +2027,29 @@ html[data-theme="dark"] .toggle-btn.active {
     height: auto;
     border-left: none;
     border-top: 1px solid var(--border);
+  }
+  .sidebar.collapsed {
+    width: 100%;
+    height: auto;
+    padding: 0;
+  }
+  .sidebar-collapsed-rail {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding: 11px 16px;
+    gap: 10px;
+  }
+  .sidebar-rail-label {
+    writing-mode: horizontal-tb;
+    transform: none;
+    letter-spacing: 0.06em;
+  }
+  .sidebar-rail-arrow svg {
+    transform: rotate(-90deg);
+  }
+  .sidebar-collapsed-rail:hover .sidebar-rail-arrow {
+    transform: translateY(2px);
   }
   .empty-state {
     min-height: auto;

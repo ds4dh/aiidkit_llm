@@ -29,6 +29,14 @@ window.AIIDKIT = (() => {
     return `${h} days`;
   }
 
+  function _formatHorizonShortLabel(h, config) {
+    const fromCfg = config?.horizon_short_labels?.[String(h)];
+    if (fromCfg) return fromCfg;
+    if (h >= 360 && h % 360 === 0) return `${h / 360}y`;
+    if (h === 180) return '6m';
+    return `${h}d`;
+  }
+
   // ================================================================
   // STATE (Multi-Domain Specialist Aware)
   // ================================================================
@@ -466,6 +474,27 @@ window.AIIDKIT = (() => {
       });
       container.appendChild(item);
     });
+
+    // Also render synchronized Horizon selector pills in the sticky top control bar
+    const topPills = document.getElementById('topbar-horizon-pills');
+    if (topPills) {
+      topPills.innerHTML = '';
+      horizons.forEach(h => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `topbar-horizon-pill${h === state.selectedHorizon ? ' active' : ''}`;
+        btn.dataset.horizon = String(h);
+        btn.textContent = _formatHorizonShortLabel(h, state.config);
+        btn.title = `Predict over ${_formatHorizonLabel(h, state.config)}`;
+        btn.addEventListener('click', () => {
+          if (state.selectedHorizon === h) return;
+          state.selectedHorizon = h;
+          _rememberHorizonPreference(h);
+          applyActiveTaskAndHorizon(true);
+        });
+        topPills.appendChild(btn);
+      });
+    }
   }
 
   function updateRiskScoreCards(riskScores, calibratedRisks, horizon) {
@@ -495,6 +524,9 @@ window.AIIDKIT = (() => {
       if (card) {
         card.classList.toggle('active-horizon', h === horizon);
       }
+    });
+    document.querySelectorAll('#topbar-horizon-pills .topbar-horizon-pill').forEach(btn => {
+      btn.classList.toggle('active', parseInt(btn.dataset.horizon, 10) === horizon);
     });
   }
 
@@ -727,8 +759,6 @@ window.AIIDKIT = (() => {
   }
 
   function _updateFupBackgroundStatus() {
-    const statusEl = document.getElementById('fup-bg-status');
-    if (!statusEl) return;
     const dom = _getTaskDomain(state.selectedTask);
     const domPreds = state.predictionsByDomain[dom] || {};
     const domCohorts = state.cohortsByDomain[dom] || {};
@@ -736,15 +766,18 @@ window.AIIDKIT = (() => {
     const hasMainPred = Boolean(domPreds[state.maxFup]);
     const readyCount = hasMainPred ? state.fupSteps.filter(f => Boolean(domCohorts[f])).length : 0;
 
-    if (total <= 1) {
-      statusEl.className = 'fup-bg-status ready';
-      statusEl.innerHTML = '\u2713 Baseline stage';
-    } else if (readyCount < total) {
-      statusEl.className = 'fup-bg-status computing';
-      statusEl.innerHTML = `<span class="toast-spinner"></span>History ${readyCount}/${total}\u2026`;
-    } else {
-      statusEl.className = 'fup-bg-status ready';
-      statusEl.innerHTML = `\u2713 All ${total} stages ready`;
+    const statusEl = document.getElementById('fup-bg-status');
+    if (statusEl) {
+      if (total <= 1) {
+        statusEl.className = 'fup-bg-status ready';
+        statusEl.innerHTML = '\u2713 Baseline stage';
+      } else if (readyCount < total) {
+        statusEl.className = 'fup-bg-status computing';
+        statusEl.innerHTML = `<span class="toast-spinner"></span>History ${readyCount}/${total}\u2026`;
+      } else {
+        statusEl.className = 'fup-bg-status ready';
+        statusEl.innerHTML = `\u2713 All ${total} stages ready`;
+      }
     }
 
     document.querySelectorAll('.fup-tick-btn').forEach(btn => {
