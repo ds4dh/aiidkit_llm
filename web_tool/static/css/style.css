@@ -494,7 +494,8 @@ html[data-theme="dark"] .logo-accent-teal { color: #34D399; }
 .panel-header {
   display: flex;
   align-items: center;
-  gap: 9px;
+  flex-wrap: wrap;
+  gap: 6px 9px;
   margin-bottom: 14px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
@@ -1682,12 +1683,14 @@ html[data-theme="dark"] .toggle-btn.active {
   border-bottom: 1px solid var(--border);
   padding-bottom: 6px;
   flex-shrink: 0;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
 .cluster-name-cell {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   font-family: var(--font-display);
   font-weight: 700;
   font-size: 0.82rem;
@@ -1695,8 +1698,6 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 .cluster-profile-name {
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .cluster-dot {
   width: 9px;
@@ -1708,6 +1709,9 @@ html[data-theme="dark"] .toggle-btn.active {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: auto;
 }
 .cluster-metric-item .metric-label {
   font-size: 0.64rem;
@@ -2052,6 +2056,9 @@ html[data-theme="dark"] .toggle-btn.active {
     letter-spacing: 0.06em;
   }
   .sidebar-rail-arrow svg {
+    transform: rotate(-90deg);
+  }
+  .sidebar-collapse-btn svg {
     transform: rotate(-90deg);
   }
   .sidebar-collapsed-rail:hover .sidebar-rail-arrow {
