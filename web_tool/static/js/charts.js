@@ -939,7 +939,7 @@ window.AIIDKIT_CHARTS = (() => {
         const badgeFontPx = _scaledPx(0.62);
         ctx.font = `700 ${badgeFontPx}px Inter, sans-serif`;
         ctx.textBaseline = 'alphabetic';
-        const cat = pluginOptions.riskCategory || '';
+        const cat = opt.riskCategory || '';
         const text = cat ? `Active patient · ${cat}` : 'Active patient';
         const textWidth = ctx.measureText(text).width;
 
