@@ -991,9 +991,10 @@ window.AIIDKIT = (() => {
     const loadToast = showToast('Analysing patient sequence…', 'loading', 0);
 
     try {
-      await fetchCohort(autoFup, activeDom);
-
-      const result = await submitPrediction(events, state.selectedHorizon, autoFup, state.selectedTask, autoFup, false);
+      const [, result] = await Promise.all([
+        fetchCohort(autoFup, activeDom),
+        submitPrediction(events, state.selectedHorizon, autoFup, state.selectedTask, autoFup, false),
+      ]);
       if (state.bgFetchToken !== currentToken) {
         loadToast?.remove();
         return;
@@ -1234,6 +1235,25 @@ window.AIIDKIT = (() => {
       const data = await _fetch(dashUrl);
       _wardState.data = data;
       renderWardDashboardTable();
+
+      // Silently prefetch the most common cohort FUP stages while the clinician browses the list
+      // so clicking the very first patient in a fresh session doesn't wait for a ~480 KB cohort fetch.
+      const defaultDom = _getTaskDomain(state.selectedTask);
+      const avail = state.config?.available_fups || [];
+      const seenFups = [];
+      (data.patients || []).forEach(p => {
+        const f = p.latest_fup;
+        if (avail.includes(f) && !seenFups.includes(f) && seenFups.length < 4) {
+          seenFups.push(f);
+        }
+      });
+      if (seenFups.length) {
+        (async () => {
+          for (const f of seenFups) {
+            try { await fetchCohort(f, defaultDom); } catch (_) { /* ignore */ }
+          }
+        })();
+      }
     } catch (err) {
       if (tbody) {
         tbody.innerHTML = `<tr><td colspan="8" class="ward-loading-cell">Could not load patient dashboard: ${_escHtml(err.message)}</td></tr>`;
