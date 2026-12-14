@@ -14,6 +14,7 @@
 # Usage:
 #   bash web_tool/run_container_local.sh
 #   bash web_tool/run_container_local.sh --port 5005
+#   bash web_tool/run_container_local.sh --port 5005 --live-ui
 # ==============================================================================
 set -euo pipefail
 
@@ -31,12 +32,14 @@ fi
 PORT="${AIIDKIT_PORT:-5000}"
 URL_PREFIX="${AIIDKIT_URL_PREFIX:-/aiidkit/llm}"
 FORCE_EXPORT=0
+LIVE_UI=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --port|-p) PORT="$2"; shift 2 ;;
         --prefix) URL_PREFIX="$2"; shift 2 ;;
         --reexport) FORCE_EXPORT=1; shift ;;
+        --live-ui) LIVE_UI=1; shift ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
     esac
 done
@@ -60,6 +63,9 @@ fi
 echo "=============================================================================="
 echo "Starting Isolated AIIDKIT Container on $(hostname):${PORT}"
 echo "  Mode       : Embeddings-Only Bundle (/data/bundle:ro — ZERO raw patient data)"
+if [[ "$LIVE_UI" -eq 1 ]]; then
+echo "  UI Reload  : LIVE (--live-ui: HTML/CSS/JS bind-mounted read-only, instant refresh)"
+fi
 echo "  Local URL  : http://localhost:${PORT}${URL_PREFIX%/}/"
 echo "=============================================================================="
 
@@ -104,13 +110,18 @@ cp -r "${PROJECT_DIR}/web_tool/static" "${STAGE_APP}/web_tool/static"
 cp -r "${PROJECT_DIR}/web_tool/templates" "${STAGE_APP}/web_tool/templates"
 cp -r "${PROJECT_DIR}/web_tool/synthetic_patients" "${STAGE_APP}/web_tool/synthetic_patients"
 
+BIND_SPEC="${STAGE_APP}:/app:ro,${BUNDLE_DIR}:/data/bundle:ro,${PERSIST_RUNTIME_CACHE}:/var/cache/aiidkit,${TMP_RUNTIME_DIR}:/tmp"
+if [[ "$LIVE_UI" -eq 1 ]]; then
+    BIND_SPEC="${BIND_SPEC},${PROJECT_DIR}/web_tool/static:/app/web_tool/static:ro,${PROJECT_DIR}/web_tool/templates:/app/web_tool/templates:ro"
+fi
+
 exec apptainer exec \
     --containall \
     --cleanenv \
     --no-home \
     "${NV_FLAG[@]}" \
     --pwd /app/web_tool \
-    --bind "${STAGE_APP}:/app:ro,${BUNDLE_DIR}:/data/bundle:ro,${PERSIST_RUNTIME_CACHE}:/var/cache/aiidkit,${TMP_RUNTIME_DIR}:/tmp" \
+    --bind "$BIND_SPEC" \
     --env VIRTUAL_ENV=/opt/venv \
     --env PATH="/opt/venv/bin:/usr/bin:/bin" \
     --env PYTHONUNBUFFERED=1 \
@@ -122,6 +133,7 @@ exec apptainer exec \
     --env AIIDKIT_RUNTIME_CACHE_DIR=/var/cache/aiidkit/runtime \
     --env AIIDKIT_USE_GPU="$USE_GPU_VAL" \
     --env AIIDKIT_TRUST_PROXY=true \
+    --env AIIDKIT_LIVE_UI="$LIVE_UI" \
     "$SIF_IMAGE" \
     /opt/venv/bin/python -c "
 import app as web_app, config as CONFIG

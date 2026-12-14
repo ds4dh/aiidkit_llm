@@ -1702,6 +1702,9 @@ def _real_predict_domain(
 
 URL_PREFIX = getattr(CONFIG, "URL_PREFIX", "/aiidkit/llm").rstrip("/")
 app = Flask(__name__, static_url_path=f"{URL_PREFIX}/static")
+if os.environ.get("AIIDKIT_LIVE_UI", "0").strip().lower() in ("1", "true", "yes"):
+    app.config["TEMPLATES_AUTO_RELOAD"] = True
+    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 if getattr(CONFIG, "TRUST_PROXY", True):
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 CORS(app)
