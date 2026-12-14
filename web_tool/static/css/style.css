@@ -1219,7 +1219,6 @@ html[data-theme="dark"] .tab-btn.active {
   background: var(--surface);
   border-radius: var(--radius-sm);
   border-left: 3px solid var(--accent);
-  text-align: left;
 }
 
 /* ---- UMAP Panel ---------------------------------------------- */
