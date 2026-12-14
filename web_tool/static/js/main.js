@@ -449,12 +449,8 @@ window.AIIDKIT = (() => {
     }[cat] || 'badge-low';
   }
 
-  function updateRiskBadge(category) {
-    const badge = document.getElementById('risk-badge');
-    if (badge) {
-      badge.textContent = category || 'Low risk';
-      badge.className = `risk-badge ${_badgeClass(category)}`;
-    }
+  function updateRiskBadge(_category) {
+    // Risk tier is rendered inside the histogram's Active patient callout pill
   }
 
   function renderHorizonCards() {
@@ -715,24 +711,6 @@ window.AIIDKIT = (() => {
     const dom = _getTaskDomain(state.selectedTask);
     const domLabel = _getDomainLabel(dom);
     const domPreds = state.predictionsByDomain[dom] || {};
-    const stageText = fup === 0 ? 'Day 0 (Baseline)' : `Day ${fup}`;
-    const shortStageText = `Day ${fup}`;
-
-    const badge1 = document.getElementById('fup-slider-val-badge');
-    if (badge1) badge1.textContent = stageText;
-
-    const badge2 = document.getElementById('assessment-fup-badge');
-    if (badge2) badge2.textContent = shortStageText;
-
-    const specBadge = document.getElementById('assessment-specialist-badge');
-    if (specBadge) {
-      if (domLabel && state.config?.multi_domain_mode) {
-        specBadge.textContent = domLabel;
-        specBadge.classList.remove('hidden');
-      } else {
-        specBadge.classList.add('hidden');
-      }
-    }
 
     const panelTitle = document.getElementById('assessment-panel-title');
     if (panelTitle) {
@@ -776,23 +754,7 @@ window.AIIDKIT = (() => {
     const dom = _getTaskDomain(state.selectedTask);
     const domPreds = state.predictionsByDomain[dom] || {};
     const domCohorts = state.cohortsByDomain[dom] || {};
-    const total = state.fupSteps.length;
     const hasMainPred = Boolean(domPreds[state.maxFup]);
-    const readyCount = hasMainPred ? state.fupSteps.filter(f => Boolean(domCohorts[f])).length : 0;
-
-    const statusEl = document.getElementById('fup-bg-status');
-    if (statusEl) {
-      if (total <= 1) {
-        statusEl.className = 'fup-bg-status ready';
-        statusEl.innerHTML = '\u2713 Baseline stage';
-      } else if (readyCount < total) {
-        statusEl.className = 'fup-bg-status computing';
-        statusEl.innerHTML = `<span class="toast-spinner"></span>History ${readyCount}/${total}\u2026`;
-      } else {
-        statusEl.className = 'fup-bg-status ready';
-        statusEl.innerHTML = `\u2713 All ${total} stages ready`;
-      }
-    }
 
     document.querySelectorAll('.fup-tick-btn').forEach(btn => {
       const btnFup = parseInt(btn.dataset.fup, 10);
@@ -803,7 +765,6 @@ window.AIIDKIT = (() => {
   function renderFupSliderBar() {
     const slider = document.getElementById('fup-slider');
     const ticksWrap = document.getElementById('fup-slider-ticks');
-    const trajBtn = document.getElementById('fup-trajectory-toggle');
     const dom = _getTaskDomain(state.selectedTask);
     const domPreds = state.predictionsByDomain[dom] || {};
     const steps = state.fupSteps.length ? state.fupSteps : [state.selectedFup];
@@ -814,11 +775,6 @@ window.AIIDKIT = (() => {
       slider.step = '1';
       slider.value = String(Math.max(0, steps.indexOf(state.selectedFup)));
       slider.disabled = steps.length <= 1;
-    }
-
-    if (trajBtn) {
-      trajBtn.classList.toggle('active', state.showTrajectory);
-      trajBtn.style.display = steps.length > 1 ? 'inline-flex' : 'none';
     }
 
     if (ticksWrap) {
@@ -1133,24 +1089,6 @@ window.AIIDKIT = (() => {
       const targetFup = state.fupSteps[idx];
       if (targetFup !== undefined && targetFup !== state.selectedFup) {
         setSelectedFup(targetFup);
-      }
-    });
-
-    const fupTrajToggle = document.getElementById('fup-trajectory-toggle');
-    fupTrajToggle?.addEventListener('click', () => {
-      state.showTrajectory = !state.showTrajectory;
-      fupTrajToggle.classList.toggle('active', state.showTrajectory);
-      const activePred = getActiveTaskPrediction();
-      if (activePred && window.AIIDKIT_CHARTS) {
-        window.AIIDKIT_CHARTS.updateUMAPWithPatient(
-          activePred.umap_x,
-          activePred.umap_y,
-          activePred,
-          _getActiveTrajectory(),
-          state.selectedFup,
-          state.showTrajectory,
-          (clickedFup) => setSelectedFup(clickedFup)
-        );
       }
     });
 

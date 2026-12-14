@@ -28,7 +28,7 @@ import sys
 import threading
 import time
 
-from flask import Blueprint, Flask, jsonify, render_template, request, url_for
+from flask import Blueprint, Flask, Response, jsonify, render_template, request, url_for
 from flask_cors import CORS
 import numpy as np
 from scipy.special import expit
@@ -87,7 +87,16 @@ _CACHE_LOCK = threading.Lock()
 _PREDICTION_CACHE: OrderedDict = OrderedDict()
 _TRAJECTORY_CACHE: OrderedDict = OrderedDict()
 _IG_TASK_CACHE: OrderedDict = OrderedDict()
+_COHORT_WIRE_CACHE: dict[tuple[str, int], tuple[bytes, bytes]] = {}
+_REAL_BIN_BOUNDS: dict | None = None
 _DASHBOARD_CACHE: dict | None = None
+
+
+def _get_real_bin_bounds() -> dict:
+    global _REAL_BIN_BOUNDS
+    if _REAL_BIN_BOUNDS is None:
+        _REAL_BIN_BOUNDS = compute_bin_bounds(_REAL_BIN_INT)
+    return _REAL_BIN_BOUNDS
 _MOCK_COHORT_CACHE: dict[int, dict] = {}
 _USING_REAL_MODEL = False
 _EMBEDDINGS_ONLY_MODE = False
@@ -1031,7 +1040,7 @@ def _extract_raw_domain_embeddings_and_platt(dom: dict, data_dir: Path) -> tuple
 
     disable_caching()
     d_key = dom["domain"]
-    bin_bounds = compute_bin_bounds(_REAL_BIN_INT)
+    bin_bounds = _get_real_bin_bounds()
     label_keys = dom["all_label_keys"]
     num_labels = dom["num_labels"]
 
@@ -1243,7 +1252,7 @@ def _compute_domain_trajectory_real(
     dom = _DOMAINS[d_key]
     truncated_lists = []
     processed_rows = []
-    bin_bounds = compute_bin_bounds(_REAL_BIN_INT)
+    bin_bounds = _get_real_bin_bounds()
 
     for f_step in fup_steps:
         evs_f = _truncate_events_for_fup(full_events, f_step)
@@ -1364,7 +1373,7 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
         bin_labels=BIN_LABELS,
         time_mapping=CONFIG.TIME_MAPPING,
         eav_mappings=CONFIG.EAV_MAPPINGS,
-        bin_bounds=compute_bin_bounds(_REAL_BIN_INT),
+        bin_bounds=_get_real_bin_bounds(),
     )
 
     event_scores_by_col: dict[int, np.ndarray] = {}
@@ -1923,7 +1932,24 @@ def api_cohort():
 
     d_key = _resolve_domain_key(domain_arg=domain_arg, task_arg=task_arg)
     try:
-        return jsonify(_ensure_cohort_for_domain_fup(d_key, fup))
+        wire_key = (d_key, int(fup))
+        with _CACHE_LOCK:
+            cached_wire = _COHORT_WIRE_CACHE.get(wire_key)
+        if cached_wire is None:
+            payload = _ensure_cohort_for_domain_fup(d_key, fup)
+            raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            gz_bytes = gzip.compress(raw_bytes, compresslevel=4)
+            cached_wire = (raw_bytes, gz_bytes)
+            with _CACHE_LOCK:
+                _COHORT_WIRE_CACHE[wire_key] = cached_wire
+        raw_bytes, gz_bytes = cached_wire
+        if "gzip" in request.headers.get("Accept-Encoding", ""):
+            resp = Response(gz_bytes, status=200, mimetype="application/json")
+            resp.headers["Content-Encoding"] = "gzip"
+            resp.headers["Vary"] = "Accept-Encoding"
+            resp.headers["Content-Length"] = str(len(gz_bytes))
+            return resp
+        return Response(raw_bytes, status=200, mimetype="application/json")
     except Exception as exc:
         import traceback
         traceback.print_exc()
