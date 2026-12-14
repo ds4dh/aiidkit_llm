@@ -365,6 +365,20 @@ window.AIIDKIT = (() => {
     }
   }
 
+  function _getAllCohortDistributionsForTask(taskKey) {
+    const dom = _getTaskDomain(taskKey);
+    const byFup = state.cohortsByDomain[dom] || {};
+    const dists = [];
+    Object.values(byFup).forEach(fupCohort => {
+      const tData = fupCohort?.tasks?.[taskKey] || (taskKey === state.config?.task ? fupCohort : null);
+      if (!tData?.horizons) return;
+      Object.values(tData.horizons).forEach(h => {
+        if (h?.risk_distribution) dists.push(h.risk_distribution);
+      });
+    });
+    return dists;
+  }
+
   function showResults() {
     switchAppView('detail');
     document.getElementById('results-area')?.classList.remove('hidden');
@@ -385,7 +399,7 @@ window.AIIDKIT = (() => {
             const activePred = getActiveTaskPrediction();
             C.initUMAP(activeCohort, taskCohort.global_umap_bounds);
             state.renderedUmapDomain = dom;
-            const allHDists = Object.values(taskCohort.horizons || {}).map(h => h?.risk_distribution).filter(Boolean);
+            const allHDists = _getAllCohortDistributionsForTask(state.selectedTask);
             C.initHistogram(activeCohort.risk_distribution, state.selectedTask, allHDists);
             C.initClusterProfiles(activeCohort.cluster_profiles);
 
@@ -957,7 +971,7 @@ window.AIIDKIT = (() => {
           (clickedFup) => setSelectedFup(clickedFup)
         );
       }
-      const allHDists = Object.values(taskCohort.horizons || {}).map(h => h?.risk_distribution).filter(Boolean);
+      const allHDists = _getAllCohortDistributionsForTask(state.selectedTask);
       C.updateHistogramData(activeCohort.risk_distribution, state.selectedTask, allHDists);
       if (activePred) {
         C.updateHistogramWithPatient(activePred.risk_score);
