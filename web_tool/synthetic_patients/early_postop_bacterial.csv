@@ -116,3 +116,9 @@ days_since_tpx,entity,attribute,value_binned
 28,Organ event,Diagnosis,Graft pyelonephritis
 28,Patient lab,Creatinine (µmol/l),Higher
 28,Patient lab,eGFR (mL/min/1.73m²),Lowest
+38,Patient lab,Creatinine (µmol/l),High
+38,Patient lab,eGFR (mL/min/1.73m²),Lower
+45,Medication,Start (other),Statin
+60,Patient vitals,Patient systolic BP (mmHg),Middle
+60,Patient vitals,Patient diastolic BP (mmHg),Low
+60,Organ lab,Proteinuria (mg/mmol),High

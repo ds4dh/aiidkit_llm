@@ -92,3 +92,15 @@ days_since_tpx,entity,attribute,value_binned
 0,Immunology,Anti-HLA (No HLA-DSA),No
 0,Mismatch info,Mismatch HLA-DRB1,0
 0,Medication,Start (immunosuppression),Tacrolimus
+3,Medication,Stop (induction),Basiliximab
+3,Medication,Start (infection prophylaxis),Valaciclovir
+3,Medication,Start (infection prophylaxis),Cotrimoxazole
+10,Transplant info,Hospital discharge,Kidney
+30,Medication,Start (other),Calcium channel blocker
+30,Patient vitals,Patient weight (kg),Middle
+30,Patient vitals,Patient systolic BP (mmHg),Low
+60,Patient vitals,Patient weight (kg),Middle
+60,Patient vitals,Patient BMI (kg/m²),Middle
+90,Medication,Stop (infection prophylaxis),Valaciclovir
+90,Patient vitals,Patient systolic BP (mmHg),Middle
+90,Patient vitals,Patient diastolic BP (mmHg),Middle

@@ -95,3 +95,21 @@ days_since_tpx,entity,attribute,value_binned
 0,Immunology,Crossmatch T (CDC),Negative
 0,Immunology,Crossmatch B (CDC),Negative
 0,Immunology,Anti-HLA (No HLA-DSA),No
+4,Medication,Stop (induction),Rabbit ATG
+7,Organ event,Diagnosis,ATN
+7,Patient lab,Creatinine (µmol/l),Highest
+7,Patient lab,eGFR (mL/min/1.73m²),Lowest
+12,Medication,Start (infection prophylaxis),Valaciclovir
+12,Medication,Start (infection prophylaxis),Cotrimoxazole
+21,Transplant info,Hospital discharge,Kidney
+35,Infection,Category,Bacteria
+35,Infection,Type,Proven disease
+35,Infection,Clinically significant,True
+35,Infection,Site,Urinary tract
+35,Infection,Pathogen,E. coli
+35,Patient lab,Creatinine (µmol/l),Higher
+35,Patient lab,eGFR (mL/min/1.73m²),Lower
+48,Patient vitals,Patient systolic BP (mmHg),Middle
+60,Medication,Start (other),Statin
+60,Patient vitals,Patient weight (kg),Lower
+60,Organ lab,Proteinuria (mg/mmol),High
