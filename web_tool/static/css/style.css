@@ -2194,12 +2194,11 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 .ward-welcome-kicker {
-  font-size: 0.66rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--accent);
-  margin-bottom: 1px;
+  margin-bottom: 2px;
 }
 
 .ward-title {
@@ -2265,10 +2264,9 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 .ward-section-label {
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: -0.01em;
   color: var(--text);
 }
 
@@ -2588,6 +2586,34 @@ html[data-theme="dark"] .toggle-btn.active {
 }
 
 @media (max-width: 768px) {
+  .ward-controls-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  .ward-controls-left {
+    justify-content: space-between;
+  }
+  .ward-header-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+  .ward-search-input {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+  }
+  .ward-filter-select,
+  .ward-reset-filters-btn,
+  .ward-custom-btn {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    text-align: center;
+  }
   .ward-patient-cell {
     max-width: 150px;
     gap: 5px;
