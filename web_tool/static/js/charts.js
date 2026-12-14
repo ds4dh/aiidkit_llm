@@ -1144,9 +1144,9 @@ window.AIIDKIT_CHARTS = (() => {
     if (!pill) return;
 
     const metaByCluster = {
-      '0': { label: 'High risk', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.11)', border: 'rgba(239, 68, 68, 0.35)', note: '' },
-      '1': { label: 'Low risk', color: '#10B981', bg: 'rgba(16, 185, 129, 0.11)', border: 'rgba(16, 185, 129, 0.35)', note: '' },
-      '2': { label: 'Medium risk', color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.13)', border: 'rgba(245, 158, 11, 0.42)', note: ' · intermediate' },
+      '0': { label: 'High risk', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.11)', border: 'rgba(239, 68, 68, 0.35)' },
+      '1': { label: 'Low risk', color: '#10B981', bg: 'rgba(16, 185, 129, 0.11)', border: 'rgba(16, 185, 129, 0.35)' },
+      '2': { label: 'Medium risk', color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.13)', border: 'rgba(245, 158, 11, 0.42)' },
     };
     const meta = metaByCluster[cidStr];
     if (!meta) {
@@ -1168,10 +1168,8 @@ window.AIIDKIT_CHARTS = (() => {
       'font-weight:500',
       'white-space:nowrap',
     ].join(';');
-    pill.title = cidStr === '2'
-      ? 'Active patient falls in the intermediate risk cluster (neither High-risk nor Low-risk extreme subgroup).'
-      : `Active patient belongs to the ${meta.label} subgroup.`;
-    pill.innerHTML = `<span class="cluster-dot" style="background:${meta.color};width:7px;height:7px;flex-shrink:0;"></span><span>Patient subgroup: <strong style="color:${meta.color};">${meta.label}</strong>${meta.note}</span>`;
+    pill.title = `Active patient belongs to the ${meta.label} subgroup.`;
+    pill.innerHTML = `<span class="cluster-dot" style="background:${meta.color};width:7px;height:7px;flex-shrink:0;"></span><span>Patient subgroup: <strong style="color:${meta.color};">${meta.label}</strong></span>`;
   }
 
   function resizeCharts() {
@@ -1625,14 +1623,15 @@ window.AIIDKIT_CHARTS = (() => {
             .attr('y1', iH).attr('y2', iH + 6)
             .attr('stroke', gridColor);
 
+          const isBaseTick = tickDay === startDay;
           const textG = g.append('text')
-            .attr('x', xPos).attr('y', iH + 18)
-            .attr('text-anchor', 'middle')
+            .attr('x', isBaseTick ? Math.max(0, xPos) : xPos).attr('y', iH + 18)
+            .attr('text-anchor', isBaseTick ? 'start' : 'middle')
             .attr('fill', textColor)
             .attr('font-size', '0.64rem')
             .attr('font-weight', '600');
 
-          if (tickDay === startDay) {
+          if (isBaseTick) {
             textG.text('Base');
           } else if (tickDay === 0) {
             textG.text('0d');
