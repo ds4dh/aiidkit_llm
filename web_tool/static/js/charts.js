@@ -98,12 +98,9 @@ window.AIIDKIT_CHARTS = (() => {
     if (mode === 'imminence') {
       const v = _imminenceScore(d);
       const baseOp = isLight ? 0.42 : 0.36;
-      if (v <= 0) {
-        return { r: _umapDotR * 0.88, opacity: baseOp, stroke: 'none', strokeWidth: 0 };
-      }
       return {
-        r: _umapDotR * (0.88 + 0.35 * v),
-        opacity: baseOp + (1 - baseOp) * Math.pow(v, 0.65),
+        r: _umapDotR,
+        opacity: v <= 0 ? baseOp : baseOp + (1 - baseOp) * Math.pow(v, 0.65),
         stroke: 'none',
         strokeWidth: 0,
       };
@@ -542,10 +539,10 @@ window.AIIDKIT_CHARTS = (() => {
       curY = barExtraH;
 
       if (isImminence) {
-        // Small uncircled gray dot = No event
+        // Uncircled gray dot = No event (same radius as plot dots)
         const noEvRow = lg.append('g').attr('transform', `translate(0,${curY})`);
         noEvRow.append('circle')
-          .attr('cx', symX).attr('cy', cy).attr('r', Math.max(2.6, legDotR * 0.78))
+          .attr('cx', symX).attr('cy', cy).attr('r', legDotR)
           .attr('fill', grayHex).attr('opacity', 0.85);
         _legText(noEvRow, 'No event');
         curY += rowH;
