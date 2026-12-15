@@ -2349,6 +2349,7 @@ def _get_or_compute_prediction(
             stage_events = _truncate_events_for_fup(sorted_full, fup)
             _, logits_by_fup = _compute_domain_trajectory_real(d_key, sorted_full, trajectory_fups)
             ig_map = _compute_task_ig_attributions(d_key, stage_events, fup, task)
+            mc_logits_np = _compute_domain_mc_logits(d_key, stage_events, fup, n_mc=12)
             t_info = next((t for t in dom["tasks_meta"] if t["key"] == task), {"key": task, "label": task})
             updated_t_pred = _assemble_task_prediction_payload(
                 dom=dom,
@@ -2362,6 +2363,7 @@ def _get_or_compute_prediction(
                 active_fup=fup,
                 requested_horizon=horizon,
                 attr_by_col=ig_map,
+                mc_logits_np=mc_logits_np,
             )
             with _CACHE_LOCK:
                 cached["tasks"][task] = updated_t_pred

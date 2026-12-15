@@ -929,17 +929,18 @@ window.AIIDKIT_CHARTS = (() => {
         if (Array.isArray(opt.riskInterval) && opt.riskInterval.length === 2) {
           const [sLo, sHi] = opt.riskInterval;
           if (typeof sLo === 'number' && typeof sHi === 'number' && sHi > sLo) {
+            const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
             const xLo = scales.x.left + Math.max(0, Math.min(1, sLo)) * (scales.x.right - scales.x.left);
             const xHi = scales.x.left + Math.max(0, Math.min(1, sHi)) * (scales.x.right - scales.x.left);
             const bandW = Math.max(4, xHi - xLo);
-            ctx.fillStyle = bgCol;
+            ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.14)' : 'rgba(37, 99, 235, 0.11)';
             ctx.fillRect(xLo, yTop, bandW, yBot - yTop);
             ctx.beginPath();
             ctx.moveTo(xLo, yTop);
             ctx.lineTo(xLo, yBot);
             ctx.moveTo(xLo + bandW, yTop);
             ctx.lineTo(xLo + bandW, yBot);
-            ctx.strokeStyle = borderCol;
+            ctx.strokeStyle = isDark ? 'rgba(56, 189, 248, 0.40)' : 'rgba(37, 99, 235, 0.34)';
             ctx.lineWidth = 1;
             ctx.setLineDash([2, 3]);
             ctx.stroke();
