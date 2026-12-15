@@ -75,6 +75,7 @@ window.AIIDKIT_CHARTS = (() => {
   // ================================================================
 
   let _umapViewBoxW = 420;
+  let _umapHorizon = null;
   let _lastGlobalBounds = null;
   let _lastPatientData = null;
   let _lastPatientCoords = null;
@@ -232,6 +233,7 @@ window.AIIDKIT_CHARTS = (() => {
     if (!container) return;
     container.innerHTML = '';
     _umapData = cohortData.patients || [];
+    if (cohortData.horizon != null) _umapHorizon = cohortData.horizon;
     if (globalBounds) _lastGlobalBounds = globalBounds;
 
     const W = container.clientWidth || 420;
@@ -350,6 +352,7 @@ window.AIIDKIT_CHARTS = (() => {
     const sx = _umapCurScaleX || _umapScaleX;
     const sy = _umapCurScaleY || _umapScaleY;
     _umapData = cohortData.patients || [];
+    if (cohortData.horizon != null) _umapHorizon = cohortData.horizon;
     const container = document.getElementById('umap-svg-container');
     if (!container) return;
     let tip = d3.select(container).select('.umap-tooltip');
@@ -559,12 +562,14 @@ window.AIIDKIT_CHARTS = (() => {
     }
 
     if (showObservedRow) {
+      const hVal = _lastPatientData?.selected_horizon || _umapHorizon;
+      const obsLabel = hVal ? `Event in ${_shortHorizonLabel(hVal)}` : 'Event in horizon';
       const evRow = lg.append('g').attr('transform', `translate(0,${curY})`);
       evRow.append('circle')
         .attr('cx', symX).attr('cy', cy).attr('r', legDotR)
         .attr('fill', '#7C8DB5').attr('opacity', 0.65)
         .attr('stroke', strokeColor).attr('stroke-width', 1.8);
-      _legText(evRow, 'Event observed');
+      _legText(evRow, obsLabel);
       curY += rowH;
     }
 
