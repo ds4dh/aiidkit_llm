@@ -452,9 +452,10 @@ window.AIIDKIT_CHARTS = (() => {
     }
 
     const hasObservedEvents = _umapData && _umapData.some(d => d.true_label === 1);
+    const showObservedRow = hasObservedEvents && !isImminence;
     const hasTraj = false;
-    const barExtraH = hasColorbar ? (rowH * 1.4) : 0;
-    const numRows = (isImminence ? 1 : (isRisk ? 0 : colorItems.length)) + (hasObservedEvents ? 1 : 0) + 1 + (hasTraj ? 1 : 0);
+    const barExtraH = hasColorbar ? (rowH * 1.45) : 0;
+    const numRows = (isImminence ? 1 : (isRisk ? 0 : colorItems.length)) + (showObservedRow ? 1 : 0) + 1 + (hasTraj ? 1 : 0);
     const legHeight = barExtraH + numRows * rowH + 8;
 
     const lg = svg.append('g')
@@ -507,20 +508,30 @@ window.AIIDKIT_CHARTS = (() => {
         .attr('fill', `url(#${gradId})`);
 
       const lblY = 16 + legFontPx * 0.55;
+      const tickFontPx = isImminence ? Math.max(8, legFontPx * 0.88) : legFontPx;
       lg.append('text')
         .attr('x', barX).attr('y', lblY)
         .attr('text-anchor', 'start')
         .attr('fill', 'var(--legend-text)')
-        .attr('font-size', `${legFontPx}px`)
+        .attr('font-size', `${tickFontPx}px`)
         .attr('font-family', "'Inter',sans-serif")
-        .text(isImminence ? 'Later' : 'Low');
+        .text(isImminence ? '10y' : 'Low');
+      if (isImminence) {
+        lg.append('text')
+          .attr('x', barX + barW * 0.5).attr('y', lblY)
+          .attr('text-anchor', 'middle')
+          .attr('fill', 'var(--legend-text)')
+          .attr('font-size', `${tickFontPx}px`)
+          .attr('font-family', "'Inter',sans-serif")
+          .text('1y');
+      }
       lg.append('text')
         .attr('x', barX + barW).attr('y', lblY)
         .attr('text-anchor', 'end')
         .attr('fill', 'var(--legend-text)')
-        .attr('font-size', `${legFontPx}px`)
+        .attr('font-size', `${tickFontPx}px`)
         .attr('font-family', "'Inter',sans-serif")
-        .text(isImminence ? 'Imminent' : 'High');
+        .text(isImminence ? '<30d' : 'High');
 
       curY = barExtraH;
 
@@ -544,7 +555,7 @@ window.AIIDKIT_CHARTS = (() => {
       curY = colorItems.length * rowH;
     }
 
-    if (hasObservedEvents && !isImminence) {
+    if (showObservedRow) {
       const evRow = lg.append('g').attr('transform', `translate(0,${curY})`);
       evRow.append('circle')
         .attr('cx', symX).attr('cy', cy).attr('r', legDotR)
