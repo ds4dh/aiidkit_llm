@@ -1268,6 +1268,28 @@ window.AIIDKIT = (() => {
     });
 
     document.getElementById('header-brand')?.addEventListener('click', () => switchAppView('dashboard'));
+
+    // Toggle help tooltips cleanly on click/tap (re-clicking closes them immediately)
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target.closest?.('.panel-help-btn');
+      if (btn) {
+        ev.stopPropagation();
+        const wasOpen = btn.classList.contains('tooltip-open');
+        document.querySelectorAll('.panel-help-btn.tooltip-open').forEach(el => el.classList.remove('tooltip-open'));
+        if (!wasOpen) {
+          btn.classList.add('tooltip-open');
+        } else {
+          btn.blur();
+        }
+        return;
+      }
+      document.querySelectorAll('.panel-help-btn.tooltip-open').forEach(el => el.classList.remove('tooltip-open'));
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        document.querySelectorAll('.panel-help-btn.tooltip-open').forEach(el => el.classList.remove('tooltip-open'));
+      }
+    });
     document.getElementById('risk-summary-pathogens-toggle')?.addEventListener('click', (ev) => {
       const btn = ev.currentTarget;
       const list = document.getElementById('risk-summary-pathogens');

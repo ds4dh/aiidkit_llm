@@ -560,12 +560,18 @@ html[data-theme="dark"] .logo-accent-teal { color: #34D399; }
   transition: all 0.18s;
   flex-shrink: 0;
 }
-.panel-help-btn:hover,
-.panel-help-btn:focus {
+.panel-help-btn.tooltip-open {
   background: var(--accent);
   color: #FFFFFF;
   border-color: var(--accent);
   outline: none;
+}
+@media (hover: hover) {
+  .panel-help-btn:hover {
+    background: var(--accent);
+    color: #FFFFFF;
+    border-color: var(--accent);
+  }
 }
 .panel-header .panel-help-btn,
 .fup-slider-title-group .panel-help-btn {
@@ -574,8 +580,7 @@ html[data-theme="dark"] .logo-accent-teal { color: #34D399; }
 .fup-slider-title-group {
   position: relative;
 }
-.panel-help-btn[data-tooltip]:hover::after,
-.panel-help-btn[data-tooltip]:focus::after {
+.panel-help-btn[data-tooltip].tooltip-open::after {
   content: attr(data-tooltip);
   position: absolute;
   top: calc(100% + 6px);
@@ -597,6 +602,31 @@ html[data-theme="dark"] .logo-accent-teal { color: #34D399; }
   text-align: left;
   z-index: 99999;
   pointer-events: none;
+}
+@media (hover: hover) {
+  .panel-help-btn[data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    width: min(320px, 100%);
+    max-width: calc(100vw - 32px);
+    padding: 10px 12px;
+    background: var(--tooltip-bg);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow);
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 400;
+    line-height: 1.45;
+    white-space: normal;
+    word-wrap: break-word;
+    text-align: left;
+    z-index: 99999;
+    pointer-events: none;
+  }
 }
 
 /* ---- Tabs — Sleek Pill-in-Track Segmented Control -------------- */
