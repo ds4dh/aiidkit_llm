@@ -130,8 +130,13 @@ window.AIIDKIT = (() => {
     const hKey = `${state.selectedHorizon}d`;
     const riskScores = stTask?.risk_scores || baseHoriz.risk_scores;
     const calibRisks = stTask?.calibrated_risks || baseHoriz.calibrated_risks;
+    const stageRiskIntervals = stTask?.risk_score_intervals || null;
+    const stageCalIntervals = stTask?.calibrated_risk_intervals || null;
+    const stageRiskStd = stTask?.risk_score_std || null;
     const selRisk = riskScores?.[hKey] ?? baseHoriz.risk_score;
     const selCalib = calibRisks?.[hKey] ?? baseHoriz.calibrated_risk;
+    const selRiskInterval = stageRiskIntervals?.[hKey] || null;
+    const selCalInterval = stageCalIntervals?.[hKey] || null;
     const evsUpToFup = (baseHoriz.events_with_scores || []).filter(e => parseFloat(e.days_since_tpx ?? 0) <= fup);
 
     const taskCohort = getActiveTaskCohort();
@@ -159,9 +164,12 @@ window.AIIDKIT = (() => {
     const taskLabel = taskMeta?.label || state.selectedTask;
     const scoreInt = selRisk != null ? Math.round(selRisk * 100) : null;
     const calPct = selCalib != null ? (selCalib * 100).toFixed(1) + '%' : null;
+    const ciTxt = (Array.isArray(selCalInterval) && selCalInterval.length === 2)
+      ? `, 80% CI: ${(selCalInterval[0] * 100).toFixed(1)}–${(selCalInterval[1] * 100).toFixed(1)}%`
+      : '';
     const stageNarrative = (scoreInt != null)
       ? `At Day ${fup} (${state.selectedHorizon}-day horizon), the patient's score for ${taskLabel} is ${scoreInt}/100`
-        + (calPct ? ` (calibrated probability: ${calPct})` : '')
+        + (calPct ? ` (calibrated probability: ${calPct}${ciTxt})` : '')
         + `, placing them in the '${clusterName}' subgroup relative to the Day ${fup} reference cohort.`
       : baseHoriz.narrative;
 
@@ -172,8 +180,13 @@ window.AIIDKIT = (() => {
       umap_y: trajPt.umap_y,
       risk_scores: riskScores,
       calibrated_risks: calibRisks,
+      risk_score_intervals: stageRiskIntervals,
+      calibrated_risk_intervals: stageCalIntervals,
+      risk_score_std: stageRiskStd,
       risk_score: selRisk,
       calibrated_risk: selCalib,
+      risk_score_interval: selRiskInterval,
+      calibrated_risk_interval: selCalInterval,
       risk_category: clusterName,
       risk_color: clusterColor,
       cluster: clusterId,

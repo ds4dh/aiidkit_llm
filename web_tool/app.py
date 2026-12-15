@@ -1240,13 +1240,16 @@ def _compute_domain_trajectory_real(
     d_key: str,
     full_events: list[dict],
     fup_steps: list[int],
+    compute_mc: bool = False,
+    n_mc: int = 10,
 ) -> tuple[list[dict], dict[int, np.ndarray]]:
     import torch
 
     if not fup_steps:
         return [], {}
 
-    cache_key = (d_key, _events_signature(full_events), tuple(fup_steps))
+    ev_sig = _events_signature(full_events)
+    cache_key = (d_key, ev_sig, tuple(fup_steps), bool(compute_mc), int(n_mc) if compute_mc else 0)
     cached_val = _lru_get(_TRAJECTORY_CACHE, cache_key)
     if cached_val is not None:
         return cached_val
@@ -1303,6 +1306,32 @@ def _compute_domain_trajectory_real(
                 logits_batch = outputs.logits.detach().float().cpu().numpy()
                 pooled_batch = _pool_model_embeddings(model, outputs, attn_mask).detach().float().cpu().numpy()
 
+        mc_logits_batch = None
+        if compute_mc and n_mc >= 4:
+            import torch.nn as nn
+            drop_mods = [m for m in model.modules() if isinstance(m, nn.Dropout)]
+            if drop_mods:
+                seed = (int(ev_sig[:8], 16) ^ (len(fup_steps) * 2654435761)) & 0x7FFFFFFF
+                rng_devices = [device] if device_type == "cuda" else []
+                mc_draws = []
+                with torch.random.fork_rng(devices=rng_devices):
+                    torch.manual_seed(seed)
+                    if device_type == "cuda":
+                        torch.cuda.manual_seed_all(seed)
+                    for m in drop_mods:
+                        m.train()
+                    try:
+                        with torch.no_grad():
+                            with _autocast_ctx(device_type, model_dtype):
+                                for _ in range(n_mc):
+                                    mc_out = model(input_dict=input_dict, attention_mask=attn_mask, output_hidden_states=False)
+                                    mc_draws.append(mc_out.logits.detach().float().cpu().numpy())
+                    finally:
+                        for m in drop_mods:
+                            m.eval()
+                if mc_draws:
+                    mc_logits_batch = np.stack(mc_draws, axis=0)  # (n_mc, n_stages, num_labels)
+
     reducer = dom.get("umap_reducer")
     if reducer is not None:
         try:
@@ -1319,6 +1348,10 @@ def _compute_domain_trajectory_real(
 
     for idx, f_step in enumerate(fup_steps):
         logits_by_fup[f_step] = logits_batch[idx]
+        stage_mc = mc_logits_batch[:, idx, :] if mc_logits_batch is not None else None
+        if stage_mc is not None:
+            stage_sig = _events_signature(truncated_lists[idx])
+            _lru_put(_MC_LOGITS_CACHE, (d_key, stage_sig, int(f_step), int(n_mc)), stage_mc, maxsize=256)
         ux = round(float(coords_batch[idx, 0]), 3)
         uy = round(float(coords_batch[idx, 1]), 3)
         f_cohort = _ensure_cohort_for_domain_fup(d_key, f_step)
@@ -1334,10 +1367,34 @@ def _compute_domain_trajectory_real(
             c_std = np.clip(np.array(tc.get("logits_std", dom["logits_std_by_task"].get(t_key, np.ones(len(cols)))), dtype=float), 1e-6, None)
             ev_sc = expit((l_np - c_med) / c_std)
             cal_pr = _apply_platt_vector(l_np, cols, platt_map)
-            t_scores[t_key] = {
-                "risk_scores": {f"{h}d": round(float(np.clip(ev_sc[i], 0.01, 0.99)), 4) for i, h in enumerate(t_horizons)},
-                "calibrated_risks": {f"{h}d": round(float(np.clip(cal_pr[i], 1e-4, 0.99)), 4) for i, h in enumerate(t_horizons)},
+            r_scores = {f"{h}d": round(float(np.clip(ev_sc[i], 0.01, 0.99)), 4) for i, h in enumerate(t_horizons)}
+            c_risks = {f"{h}d": round(float(np.clip(cal_pr[i], 1e-4, 0.99)), 4) for i, h in enumerate(t_horizons)}
+            t_entry = {
+                "risk_scores": r_scores,
+                "calibrated_risks": c_risks,
             }
+            if stage_mc is not None and stage_mc.shape[0] >= 4:
+                mc_cols = stage_mc[:, cols]
+                mc_sc = expit((mc_cols - c_med[None, :]) / c_std[None, :])
+                mc_cal = _apply_platt_matrix(mc_cols, cols, platt_map)
+                r_ints = {}
+                c_ints = {}
+                r_stds = {}
+                for i, h in enumerate(t_horizons):
+                    hk = f"{h}d"
+                    pt_s = r_scores[hk]
+                    pt_c = c_risks[hk]
+                    s_lo = float(np.clip(min(pt_s, np.percentile(mc_sc[:, i], 10)), 0.01, 0.99))
+                    s_hi = float(np.clip(max(pt_s, np.percentile(mc_sc[:, i], 90)), 0.01, 0.99))
+                    c_lo = float(np.clip(min(pt_c, np.percentile(mc_cal[:, i], 10)), 1e-4, 0.99))
+                    c_hi = float(np.clip(max(pt_c, np.percentile(mc_cal[:, i], 90)), 1e-4, 0.99))
+                    r_ints[hk] = [round(s_lo, 4), round(s_hi, 4)]
+                    c_ints[hk] = [round(c_lo, 4), round(c_hi, 4)]
+                    r_stds[hk] = round(float(np.std(mc_sc[:, i])), 4)
+                t_entry["risk_score_intervals"] = r_ints
+                t_entry["calibrated_risk_intervals"] = c_ints
+                t_entry["risk_score_std"] = r_stds
+            t_scores[t_key] = t_entry
         trajectory.append({
             "fup": f_step,
             "umap_x": ux,
@@ -1771,7 +1828,7 @@ def _real_predict_domain(
     if fup not in trajectory_fups:
         trajectory_fups = sorted(set(trajectory_fups) | {fup})
 
-    trajectory, logits_by_fup = _compute_domain_trajectory_real(d_key, full_events, trajectory_fups)
+    trajectory, logits_by_fup = _compute_domain_trajectory_real(d_key, full_events, trajectory_fups, compute_mc=True, n_mc=10)
     traj_by_fup = {pt["fup"]: pt for pt in trajectory}
     full_logits_np = logits_by_fup[fup]
     umap_x = traj_by_fup[fup]["umap_x"]
@@ -1781,7 +1838,7 @@ def _real_predict_domain(
     active_task = selected_task if selected_task in valid_domain_tasks else valid_domain_tasks[0]
 
     active_ig = _compute_task_ig_attributions(d_key, stage_events, fup, active_task)
-    mc_logits_np = _compute_domain_mc_logits(d_key, stage_events, fup, n_mc=12)
+    mc_logits_np = _compute_domain_mc_logits(d_key, stage_events, fup, n_mc=10)
 
     tasks_predictions = {}
     ev_sig = _events_signature(stage_events)
@@ -2347,9 +2404,9 @@ def _get_or_compute_prediction(
             dom = _DOMAINS[d_key]
             cohort = _ensure_cohort_for_domain_fup(d_key, fup)
             stage_events = _truncate_events_for_fup(sorted_full, fup)
-            _, logits_by_fup = _compute_domain_trajectory_real(d_key, sorted_full, trajectory_fups)
+            _, logits_by_fup = _compute_domain_trajectory_real(d_key, sorted_full, trajectory_fups, compute_mc=True, n_mc=10)
             ig_map = _compute_task_ig_attributions(d_key, stage_events, fup, task)
-            mc_logits_np = _compute_domain_mc_logits(d_key, stage_events, fup, n_mc=12)
+            mc_logits_np = _compute_domain_mc_logits(d_key, stage_events, fup, n_mc=10)
             t_info = next((t for t in dom["tasks_meta"] if t["key"] == task), {"key": task, "label": task})
             updated_t_pred = _assemble_task_prediction_payload(
                 dom=dom,
