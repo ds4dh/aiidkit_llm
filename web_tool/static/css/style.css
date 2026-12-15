@@ -279,7 +279,7 @@ body {
 .header-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   flex-shrink: 0;
   cursor: pointer;
   user-select: none;
@@ -290,19 +290,19 @@ body {
 }
 
 .brand-logo {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   object-fit: contain;
 }
 
 .brand-text {
   display: flex;
   align-items: baseline;
-  gap: 14px;
+  gap: 12px;
 }
 .brand-title {
   font-family: var(--font-display);
-  font-size: 1.42rem;
+  font-size: 1.56rem;
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--text);
@@ -2084,8 +2084,9 @@ html[data-theme="dark"] .toggle-btn.active {
   .umap-toggle-group .toggle-btn,
   .timeline-toggle-group .toggle-btn { padding: 3px 6px; font-size: 0.70rem; }
   .header-inner { gap: 6px; padding: 0 10px; }
-  .brand-logo { width: 24px; height: 24px; }
-  .brand-title { font-size: 1.05rem; }
+  .header-brand { gap: 5px; }
+  .brand-logo { width: 30px; height: 30px; }
+  .brand-title { font-size: 1.22rem; }
   .header-view-tabs { gap: 2px; padding: 2px; }
   .view-tab-btn { padding: 5px 8px; font-size: 0.72rem; gap: 4px; }
   .view-tab-btn svg { width: 13px; height: 13px; }
@@ -2202,31 +2203,30 @@ html[data-theme="dark"] .toggle-btn.active {
 
 .ward-welcome-brand {
   display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.ward-welcome-logo {
-  width: 32px;
-  height: 32px;
-  object-fit: contain;
-  flex-shrink: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
 }
 
 .ward-welcome-kicker {
-  font-size: 0.72rem;
+  margin: 0;
+  font-size: 0.78rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--accent);
-  margin-bottom: 2px;
+  line-height: 1.4;
+  text-align: justify;
+  text-justify: inter-word;
 }
 
 .ward-title {
   margin: 0;
-  font-size: 1.18rem;
+  font-size: 1.24rem;
   font-weight: 800;
   letter-spacing: -0.02em;
   color: var(--text);
+  line-height: 1.15;
 }
 
 .ward-welcome-steps {
