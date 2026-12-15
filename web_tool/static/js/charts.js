@@ -83,6 +83,46 @@ window.AIIDKIT_CHARTS = (() => {
   let _showTrajectory = false;
   let _onSelectFupCb = null;
 
+  function _imminenceScore(d) {
+    if (d && typeof d.days_to_event === 'number' && isFinite(d.days_to_event) && d.days_to_event >= 0) {
+      // Perceptual log-time ramp across 0d..10y:
+      // 0-15d -> 0.93-1.00 (red), 90d -> 0.76 (red-orange), 1y -> 0.50 (amber), 3y -> 0.27 (gold), 10y -> 0.06
+      const s = 1 - Math.log(1 + d.days_to_event / 45) / Math.log(1 + 3650 / 45);
+      return Math.max(0.06, Math.min(1.0, s));
+    }
+    const raw = Number(d?.event_imminence || 0);
+    return raw > 0 ? Math.max(0.06, Math.min(1.0, Math.pow(raw, 0.72))) : 0.0;
+  }
+
+  function _dotStyle(d, mode, isLight) {
+    if (mode === 'imminence') {
+      const v = _imminenceScore(d);
+      if (v <= 0) {
+        return { r: _umapDotR * 0.88, opacity: isLight ? 0.42 : 0.36, stroke: 'none', strokeWidth: 0 };
+      }
+      return {
+        r: _umapDotR * (0.95 + 0.28 * v),
+        opacity: 0.78 + 0.22 * v,
+        stroke: 'none',
+        strokeWidth: 0,
+      };
+    }
+    const isEv = d.true_label === 1;
+    return {
+      r: isEv ? _umapEventR : _umapDotR,
+      opacity: isEv ? 1.0 : 0.65,
+      stroke: isEv ? (isLight ? '#475569' : '#ffffff') : 'none',
+      strokeWidth: isEv ? 1.8 : 0,
+    };
+  }
+
+  function _sortUMAPPoints(pts, mode) {
+    if (mode === 'imminence') {
+      return [...pts].sort((a, b) => _imminenceScore(a) - _imminenceScore(b));
+    }
+    return [...pts].sort((a, b) => (a.true_label || 0) - (b.true_label || 0));
+  }
+
   function _computeDotFill(d, mode) {
     if (mode === 'cluster') return d.cluster_color || '#888';
     if (mode === 'risk') {
@@ -98,16 +138,26 @@ window.AIIDKIT_CHARTS = (() => {
     }
     if (mode === 'imminence') {
       const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-      const gray = isLight ? [196, 200, 208] : [110, 120, 140];
-      const amber = [255, 168, 38];
-      const red = [255, 59, 68];
-      const v = Math.max(0, Math.min(1, d.event_imminence || 0.0));
-      if (v <= 0.45) {
-        const u = v / 0.45;
-        return `rgb(${Math.round(gray[0] + (amber[0] - gray[0]) * u)},${Math.round(gray[1] + (amber[1] - gray[1]) * u)},${Math.round(gray[2] + (amber[2] - gray[2]) * u)})`;
+      const v = _imminenceScore(d);
+      if (v <= 0) {
+        return isLight ? 'rgb(196,202,212)' : 'rgb(100,112,134)';
       }
-      const u = (v - 0.45) / 0.55;
-      return `rgb(${Math.round(amber[0] + (red[0] - amber[0]) * u)},${Math.round(amber[1] + (red[1] - amber[1]) * u)},${Math.round(amber[2] + (red[2] - amber[2]) * u)})`;
+      // 4-stop perceptual time-to-event ramp: pale gold -> amber -> orange -> crimson
+      const stops = [
+        [0.06, [250, 214, 118]],
+        [0.38, [245, 166, 35]],
+        [0.72, [249, 106, 36]],
+        [1.00, [225, 39, 46]],
+      ];
+      for (let i = 0; i < stops.length - 1; i++) {
+        const [t0, c0] = stops[i];
+        const [t1, c1] = stops[i + 1];
+        if (v <= t1) {
+          const u = Math.max(0, Math.min(1, (v - t0) / (t1 - t0)));
+          return `rgb(${Math.round(c0[0] + (c1[0] - c0[0]) * u)},${Math.round(c0[1] + (c1[1] - c0[1]) * u)},${Math.round(c0[2] + (c1[2] - c0[2]) * u)})`;
+        }
+      }
+      return 'rgb(225,39,46)';
     }
     return d.cluster_color || '#888';
   }
@@ -263,16 +313,16 @@ window.AIIDKIT_CHARTS = (() => {
     const isLight = document.documentElement.getAttribute('data-theme') === 'light';
 
     const circles = ptG.selectAll('circle.umap-pt')
-      .data([..._umapData].sort((a, b) => (a.true_label || 0) - (b.true_label || 0)), d => d.id)
+      .data(_sortUMAPPoints(_umapData, _umapColorMode), d => d.id)
       .join('circle')
       .attr('class', 'umap-pt')
       .attr('cx', d => _umapCurScaleX(d.umap_x))
       .attr('cy', d => _umapCurScaleY(d.umap_y))
-      .attr('r', d => d.true_label === 1 ? _umapEventR : _umapDotR)
+      .attr('r', d => _dotStyle(d, _umapColorMode, isLight).r)
       .attr('fill', d => _computeDotFill(d, _umapColorMode))
-      .attr('opacity', d => d.true_label === 1 ? 1.0 : 0.65)
-      .attr('stroke', d => d.true_label === 1 ? (isLight ? '#475569' : '#ffffff') : 'none')
-      .attr('stroke-width', d => d.true_label === 1 ? 1.8 : 0);
+      .attr('opacity', d => _dotStyle(d, _umapColorMode, isLight).opacity)
+      .attr('stroke', d => _dotStyle(d, _umapColorMode, isLight).stroke)
+      .attr('stroke-width', d => _dotStyle(d, _umapColorMode, isLight).strokeWidth);
 
     _umapPrevCoords.clear();
     _umapData.forEach(d => {
@@ -321,7 +371,7 @@ window.AIIDKIT_CHARTS = (() => {
       }
     });
 
-    const sortedPts = [..._umapData].sort((a, b) => (a.true_label || 0) - (b.true_label || 0));
+    const sortedPts = _sortUMAPPoints(_umapData, _umapColorMode);
     const joined = ptG.selectAll('circle.umap-pt')
       .data(sortedPts, d => d.id)
       .join(
@@ -329,9 +379,9 @@ window.AIIDKIT_CHARTS = (() => {
           .attr('class', 'umap-pt')
           .attr('cx', d => _umapPrevCoords.get(d.id)?.x ?? sx(d.umap_x))
           .attr('cy', d => _umapPrevCoords.get(d.id)?.y ?? sy(d.umap_y))
-          .attr('r', d => _umapPrevCoords.has(d.id) ? (d.true_label === 1 ? _umapEventR : _umapDotR) : 0)
+          .attr('r', d => _umapPrevCoords.has(d.id) ? _dotStyle(d, _umapColorMode, isLight).r : 0)
           .attr('fill', d => _computeDotFill(d, _umapColorMode))
-          .attr('opacity', d => _umapPrevCoords.has(d.id) ? 0.65 : 0),
+          .attr('opacity', d => _umapPrevCoords.has(d.id) ? _dotStyle(d, _umapColorMode, isLight).opacity : 0),
         update => update,
         exit => exit
           .classed('umap-pt', false)
@@ -344,11 +394,11 @@ window.AIIDKIT_CHARTS = (() => {
     joined.transition().duration(320).ease(d3.easeCubicOut)
       .attr('cx', d => sx(d.umap_x))
       .attr('cy', d => sy(d.umap_y))
-      .attr('r', d => d.true_label === 1 ? _umapEventR : _umapDotR)
+      .attr('r', d => _dotStyle(d, _umapColorMode, isLight).r)
       .attr('fill', d => _computeDotFill(d, _umapColorMode))
-      .attr('opacity', d => d.true_label === 1 ? 1.0 : 0.65)
-      .attr('stroke', d => d.true_label === 1 ? strokeCol : 'none')
-      .attr('stroke-width', d => d.true_label === 1 ? 1.8 : 0);
+      .attr('opacity', d => _dotStyle(d, _umapColorMode, isLight).opacity)
+      .attr('stroke', d => _dotStyle(d, _umapColorMode, isLight).stroke)
+      .attr('stroke-width', d => _dotStyle(d, _umapColorMode, isLight).strokeWidth);
 
     sortedPts.forEach(d => {
       _umapPrevCoords.set(d.id, { x: sx(d.umap_x), y: sy(d.umap_y) });
@@ -437,9 +487,10 @@ window.AIIDKIT_CHARTS = (() => {
         .attr('x1', '0%').attr('y1', '0%')
         .attr('x2', '100%').attr('y2', '0%');
       if (isImminence) {
-        grad.append('stop').attr('offset', '0%').attr('stop-color', grayHex);
-        grad.append('stop').attr('offset', '45%').attr('stop-color', '#FFA826');
-        grad.append('stop').attr('offset', '100%').attr('stop-color', '#FF3B44');
+        grad.append('stop').attr('offset', '0%').attr('stop-color', '#FAD676');
+        grad.append('stop').attr('offset', '38%').attr('stop-color', '#F5A623');
+        grad.append('stop').attr('offset', '72%').attr('stop-color', '#F96A24');
+        grad.append('stop').attr('offset', '100%').attr('stop-color', '#E1272E');
       } else {
         grad.append('stop').attr('offset', '0%').attr('stop-color', '#10B981');
         grad.append('stop').attr('offset', '50%').attr('stop-color', '#F59E0B');
@@ -493,7 +544,7 @@ window.AIIDKIT_CHARTS = (() => {
       curY = colorItems.length * rowH;
     }
 
-    if (hasObservedEvents) {
+    if (hasObservedEvents && !isImminence) {
       const evRow = lg.append('g').attr('transform', `translate(0,${curY})`);
       evRow.append('circle')
         .attr('cx', symX).attr('cy', cy).attr('r', legDotR)
@@ -863,9 +914,19 @@ window.AIIDKIT_CHARTS = (() => {
     _drawUMAPLegend(mode);
     if (!_umapG || !_umapData.length) return;
 
-    _umapG.selectAll('circle.umap-pt')
-      .transition().duration(350)
-      .attr('fill', d => _computeDotFill(d, mode));
+    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+    const sel = _umapG.selectAll('circle.umap-pt');
+    if (mode === 'imminence') {
+      sel.sort((a, b) => _imminenceScore(a) - _imminenceScore(b));
+    } else {
+      sel.sort((a, b) => (a.true_label || 0) - (b.true_label || 0));
+    }
+    sel.transition().duration(350)
+      .attr('r', d => _dotStyle(d, mode, isLight).r)
+      .attr('fill', d => _computeDotFill(d, mode))
+      .attr('opacity', d => _dotStyle(d, mode, isLight).opacity)
+      .attr('stroke', d => _dotStyle(d, mode, isLight).stroke)
+      .attr('stroke-width', d => _dotStyle(d, mode, isLight).strokeWidth);
   }
 
   // ================================================================
