@@ -871,9 +871,7 @@ window.AIIDKIT = (() => {
 
     const panelTitle = document.getElementById('assessment-panel-title');
     if (panelTitle) {
-      panelTitle.textContent = state.selectedTask.startsWith('infection_')
-        ? 'Infection risk assessment'
-        : 'Clinical outcome risk assessment';
+      panelTitle.textContent = 'Risk assessment';
     }
 
     const taskBadge = document.getElementById('assessment-task-badge');

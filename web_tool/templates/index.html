@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='8.0') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='8.1') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -225,7 +225,7 @@
         <!-- Panel 1: Risk Assessment -->
         <div class="panel panel-unified-assessment">
           <div class="panel-header">
-            <h3 id="assessment-panel-title" class="panel-title">Infection risk assessment</h3>
+            <h3 id="assessment-panel-title" class="panel-title">Risk assessment</h3>
             <span class="panel-help-btn" tabindex="0" data-tooltip="Displays the patient's relative risk score (0–100) and Platt-calibrated probability across every prediction horizon supported by the active model.">?</span>
             <span id="assessment-task-badge" class="fup-stage-pill fup-stage-pill-subtle" title="Currently selected target outcome">All Bacteria (General)</span>
           </div>
@@ -443,7 +443,7 @@
 </script>
 <script src="{{ url_for('static', filename='js/patient_form.js', v='7.2') }}"></script>
 <script src="{{ url_for('static', filename='js/charts.js', v='8.4') }}"></script>
-<script src="{{ url_for('static', filename='js/main.js', v='8.7') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js', v='8.8') }}"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     window.AIIDKIT.init();
