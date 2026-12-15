@@ -492,6 +492,7 @@ html[data-theme="dark"] .logo-accent-teal { color: #34D399; }
 }
 
 .panel-header {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -559,19 +560,28 @@ html[data-theme="dark"] .logo-accent-teal { color: #34D399; }
   transition: all 0.18s;
   flex-shrink: 0;
 }
-.panel-help-btn:hover {
+.panel-help-btn:hover,
+.panel-help-btn:focus {
   background: var(--accent);
   color: #FFFFFF;
   border-color: var(--accent);
+  outline: none;
 }
-.panel-help-btn[data-tooltip]:hover::after {
+.panel-header .panel-help-btn,
+.fup-slider-title-group .panel-help-btn {
+  position: static;
+}
+.fup-slider-title-group {
+  position: relative;
+}
+.panel-help-btn[data-tooltip]:hover::after,
+.panel-help-btn[data-tooltip]:focus::after {
   content: attr(data-tooltip);
   position: absolute;
-  top: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(275px, calc(100vw - 32px));
-  max-width: 275px;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(320px, 100%);
+  max-width: calc(100vw - 32px);
   padding: 10px 12px;
   background: var(--tooltip-bg);
   color: var(--text);
