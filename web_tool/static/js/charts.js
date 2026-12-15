@@ -86,23 +86,24 @@ window.AIIDKIT_CHARTS = (() => {
   function _imminenceScore(d) {
     if (d && typeof d.days_to_event === 'number' && isFinite(d.days_to_event) && d.days_to_event >= 0) {
       // Perceptual log-time ramp across 0d..10y:
-      // 0-15d -> 0.93-1.00 (red), 90d -> 0.76 (red-orange), 1y -> 0.50 (amber), 3y -> 0.27 (gold), 10y -> 0.06
+      // 0-15d -> 0.93-1.00 (crimson), 90d -> 0.75 (orange), 1y -> 0.50 (amber), 3y -> 0.27 (gold), 10y -> 0.00 (gray continuum)
       const s = 1 - Math.log(1 + d.days_to_event / 45) / Math.log(1 + 3650 / 45);
-      return Math.max(0.06, Math.min(1.0, s));
+      return Math.max(0.0, Math.min(1.0, s));
     }
     const raw = Number(d?.event_imminence || 0);
-    return raw > 0 ? Math.max(0.06, Math.min(1.0, Math.pow(raw, 0.72))) : 0.0;
+    return raw > 0 ? Math.max(0.0, Math.min(1.0, Math.pow(raw, 0.72))) : 0.0;
   }
 
   function _dotStyle(d, mode, isLight) {
     if (mode === 'imminence') {
       const v = _imminenceScore(d);
+      const baseOp = isLight ? 0.42 : 0.36;
       if (v <= 0) {
-        return { r: _umapDotR * 0.88, opacity: isLight ? 0.42 : 0.36, stroke: 'none', strokeWidth: 0 };
+        return { r: _umapDotR * 0.88, opacity: baseOp, stroke: 'none', strokeWidth: 0 };
       }
       return {
-        r: _umapDotR * (0.95 + 0.28 * v),
-        opacity: 0.78 + 0.22 * v,
+        r: _umapDotR * (0.88 + 0.35 * v),
+        opacity: baseOp + (1 - baseOp) * Math.pow(v, 0.65),
         stroke: 'none',
         strokeWidth: 0,
       };
@@ -138,15 +139,17 @@ window.AIIDKIT_CHARTS = (() => {
     }
     if (mode === 'imminence') {
       const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+      const grayRgb = isLight ? [196, 202, 212] : [100, 112, 134];
       const v = _imminenceScore(d);
       if (v <= 0) {
-        return isLight ? 'rgb(196,202,212)' : 'rgb(100,112,134)';
+        return `rgb(${grayRgb[0]},${grayRgb[1]},${grayRgb[2]})`;
       }
-      // 4-stop perceptual time-to-event ramp: pale gold -> amber -> orange -> crimson
+      // 5-stop perceptual time-to-event continuum: gray (10y / no event) -> pale gold -> amber (1y) -> orange (90d) -> crimson (<30d)
       const stops = [
-        [0.06, [250, 214, 118]],
-        [0.38, [245, 166, 35]],
-        [0.72, [249, 106, 36]],
+        [0.00, grayRgb],
+        [0.25, [250, 214, 118]],
+        [0.50, [245, 166, 35]],
+        [0.76, [249, 106, 36]],
         [1.00, [225, 39, 46]],
       ];
       for (let i = 0; i < stops.length - 1; i++) {
@@ -202,7 +205,9 @@ window.AIIDKIT_CHARTS = (() => {
           `);
       })
       .on('mouseout', function (ev, d) {
-        d3.select(this).attr('opacity', d.true_label === 1 ? 1.0 : 0.65).attr('r', d.true_label === 1 ? _umapEventR : _umapDotR);
+        const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+        const st = _dotStyle(d, _umapColorMode, isLight);
+        d3.select(this).attr('opacity', st.opacity).attr('r', st.r);
         tip.classed('visible', false);
       });
   }
@@ -481,16 +486,17 @@ window.AIIDKIT_CHARTS = (() => {
     let curY = 0;
     if (hasColorbar) {
       const gradId = isImminence ? 'umap-imminence-leg-grad' : 'umap-risk-leg-grad';
-      const grayHex = isLight ? '#C4C8D0' : '#6E788C';
+      const grayHex = isLight ? '#C4CAD4' : '#647086';
       const defs = lg.append('defs');
       const grad = defs.append('linearGradient')
         .attr('id', gradId)
         .attr('x1', '0%').attr('y1', '0%')
         .attr('x2', '100%').attr('y2', '0%');
       if (isImminence) {
-        grad.append('stop').attr('offset', '0%').attr('stop-color', '#FAD676');
-        grad.append('stop').attr('offset', '38%').attr('stop-color', '#F5A623');
-        grad.append('stop').attr('offset', '72%').attr('stop-color', '#F96A24');
+        grad.append('stop').attr('offset', '0%').attr('stop-color', grayHex);
+        grad.append('stop').attr('offset', '25%').attr('stop-color', '#FAD676');
+        grad.append('stop').attr('offset', '50%').attr('stop-color', '#F5A623');
+        grad.append('stop').attr('offset', '76%').attr('stop-color', '#F96A24');
         grad.append('stop').attr('offset', '100%').attr('stop-color', '#E1272E');
       } else {
         grad.append('stop').attr('offset', '0%').attr('stop-color', '#10B981');
