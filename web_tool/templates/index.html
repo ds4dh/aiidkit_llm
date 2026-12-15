@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='7.9') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='8.0') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -172,37 +172,38 @@
     <!-- Results area (hidden until first prediction) -->
     <div id="results-area" class="results-area hidden">
 
-      <!-- ---- TOP BAR: Outcome Selector + Post-Transplant Follow-Up (FUP) Stage Slider & Trajectory Control Bar ---- -->
+      <!-- ---- TOP BAR: All-Outcomes Risk Summary Strip + Horizon & Post-Transplant Follow-Up Stage Slider ---- -->
       <div id="fup-slider-bar" class="panel fup-slider-bar">
-        <div class="fup-slider-top">
-          <div class="fup-bar-outcome-group">
-            <h3 class="panel-title">Target outcome</h3>
-            <span class="panel-help-btn" tabindex="0" data-tooltip="Select the target clinical outcome (bacterial, viral, or fungal infection, pathogen group, graft loss, or mortality). Charts update instantaneously.">?</span>
-            <select id="task-select" class="task-select task-select-topbar" aria-label="Target clinical outcome" title="Switch target clinical outcome">
-              <optgroup label="Bacterial Infections">
-                <option value="infection_bacteria">All Bacteria (General)</option>
-                <option value="infection_grp_enterobacterales">Enterobacterales</option>
-                <option value="infection_grp_gram_positive">Gram-positive cocci</option>
-                <option value="infection_grp_gn_nonfermenters">GN non-fermenters</option>
-                <option value="infection_grp_clostridium">C. difficile</option>
-              </optgroup>
-              <optgroup label="Viral Infections">
-                <option value="infection_virus">All Viruses (General)</option>
-                <option value="infection_grp_herpes_viruses">Herpesviruses</option>
-                <option value="infection_grp_cmv">Cytomegalovirus (CMV)</option>
-                <option value="infection_grp_bkpyv">BK Polyomavirus (BKPyV)</option>
-              </optgroup>
-              <optgroup label="Fungal Infections">
-                <option value="infection_fungi">All Fungi (General)</option>
-                <option value="infection_grp_candida">Candida spp.</option>
-              </optgroup>
-              <optgroup label="Long-Term Clinical Outcomes">
-                <option value="death">Patient Mortality (Death)</option>
-                <option value="graft_loss">Allograft Failure (Graft Loss)</option>
-              </optgroup>
-            </select>
+        <!-- Hidden fallback select kept synced for programmatic compatibility -->
+        <select id="task-select" class="hidden" aria-hidden="true" tabindex="-1">
+          <option value="infection_bacteria">All Bacteria (General)</option>
+          <option value="infection_grp_enterobacterales">Enterobacterales</option>
+          <option value="infection_grp_gram_positive">Gram-positive cocci</option>
+          <option value="infection_grp_gn_nonfermenters">GN non-fermenters</option>
+          <option value="infection_grp_clostridium">C. difficile</option>
+          <option value="infection_virus">All Viruses (General)</option>
+          <option value="infection_grp_herpes_viruses">Herpesviruses</option>
+          <option value="infection_grp_cmv">Cytomegalovirus (CMV)</option>
+          <option value="infection_grp_bkpyv">BK Polyomavirus (BKPyV)</option>
+          <option value="infection_fungi">All Fungi (General)</option>
+          <option value="infection_grp_candida">Candida spp.</option>
+          <option value="death">Patient Mortality (Death)</option>
+          <option value="graft_loss">Allograft Failure (Graft Loss)</option>
+        </select>
+
+        <!-- Compact Full-Width All-Outcomes Risk Summary Strip (click any tile to inspect below) -->
+        <div id="risk-summary-strip" class="risk-summary-strip" role="region" aria-label="Patient risk overview across all outcomes">
+          <div id="risk-summary-primary" class="risk-summary-primary" role="tablist" aria-label="Primary clinical outcomes"></div>
+          <div class="risk-summary-pathogens-wrap">
+            <button id="risk-summary-pathogens-toggle" class="risk-pathogens-mobile-toggle" type="button" aria-expanded="false">
+              <span>Specific pathogens (8)</span>
+              <span class="toggle-caret">▾</span>
+            </button>
+            <div id="risk-summary-pathogens" class="risk-summary-pathogens" role="tablist" aria-label="Specific pathogen groups"></div>
           </div>
-          <span class="fup-bar-divider" aria-hidden="true"></span>
+        </div>
+
+        <div class="fup-slider-top">
           <div class="fup-bar-horizon-group">
             <h3 class="panel-title">Horizon</h3>
             <div id="topbar-horizon-pills" class="topbar-horizon-pills" role="group" aria-label="Prediction horizon"></div>
@@ -210,7 +211,7 @@
           <span class="fup-bar-divider" aria-hidden="true"></span>
           <div class="fup-slider-title-group">
             <h3 class="panel-title">Post-transplant follow-up stage</h3>
-            <span class="panel-help-btn" tabindex="0" data-tooltip="Scrub across post-transplant landmarks (0d, 30d, 60d, …) to inspect how the patient's predicted risk, clinical event attributions, cohort position, and subgroup comparison evolve over time. Green dots indicate stages ready to inspect.">?</span>
+            <span class="panel-help-btn" tabindex="0" data-tooltip="Scrub across post-transplant landmarks (0d, 30d, 60d, …) to inspect how the patient's predicted risk, uncertainty, clinical event attributions, cohort position, and subgroup comparison evolve over time. Green dots indicate stages ready to inspect.">?</span>
           </div>
         </div>
         <div class="fup-slider-track-wrap">
@@ -434,14 +435,15 @@
     config: {{ url_for('web.api_config') | tojson }},
     cohort: {{ url_for('web.api_cohort') | tojson }},
     predict: {{ url_for('web.api_predict') | tojson }},
+    predictSummary: {{ url_for('web.api_predict_summary') | tojson }},
     examplesBase: {{ url_for('web.api_example_patient', example_type='__TYPE__') | tojson }},
     dashboard: {{ url_for('web.api_dashboard') | tojson }},
     dashboardPatientBase: {{ url_for('web.api_dashboard_patient', patient_id='__ID__') | tojson }},
   };
 </script>
 <script src="{{ url_for('static', filename='js/patient_form.js', v='7.2') }}"></script>
-<script src="{{ url_for('static', filename='js/charts.js', v='8.2') }}"></script>
-<script src="{{ url_for('static', filename='js/main.js', v='8.6') }}"></script>
+<script src="{{ url_for('static', filename='js/charts.js', v='8.3') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js', v='8.7') }}"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
     window.AIIDKIT.init();

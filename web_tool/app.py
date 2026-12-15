@@ -87,6 +87,8 @@ _CACHE_LOCK = threading.Lock()
 _PREDICTION_CACHE: OrderedDict = OrderedDict()
 _TRAJECTORY_CACHE: OrderedDict = OrderedDict()
 _IG_TASK_CACHE: OrderedDict = OrderedDict()
+_MC_LOGITS_CACHE: OrderedDict = OrderedDict()
+_SUMMARY_CACHE: OrderedDict = OrderedDict()
 _COHORT_WIRE_CACHE: dict[tuple[str, int], tuple[bytes, bytes]] = {}
 _REAL_BIN_BOUNDS: dict | None = None
 _DASHBOARD_CACHE: dict | None = None
@@ -1518,6 +1520,84 @@ def _compute_task_ig_attributions(d_key: str, events: list[dict], active_fup: in
     return event_scores_by_col
 
 
+def _compute_domain_mc_logits(
+    d_key: str,
+    stage_events: list[dict],
+    active_fup: int,
+    n_mc: int = 12,
+) -> np.ndarray | None:
+    """Compute reproducible MC-Dropout stochastic logits `(n_mc, num_labels)` for individual uncertainty."""
+    import torch
+    import torch.nn as nn
+
+    ev_sig = _events_signature(stage_events)
+    mc_key = (d_key, ev_sig, int(active_fup), int(n_mc))
+    cached_mc = _lru_get(_MC_LOGITS_CACHE, mc_key)
+    if cached_mc is not None:
+        return cached_mc
+
+    dom = _DOMAINS[d_key]
+    evs_aug = _augment_causal_landmark_events(stage_events, active_fup)
+    batch_raw = {
+        "entity":    [e["entity"] for e in evs_aug],
+        "attribute": [e["attribute"] for e in evs_aug],
+        "value":     [e["value"] for e in evs_aug],
+        "time":      [e.get("days_since_tpx", 0.0) for e in evs_aug],
+    }
+    proc = preprocess_events_batch(
+        {k: [v] for k, v in batch_raw.items()},
+        vocab=_REAL_VOCAB,
+        bin_intervals=_REAL_BIN_INT,
+        bin_labels=BIN_LABELS,
+        time_mapping=CONFIG.TIME_MAPPING,
+        eav_mappings=CONFIG.EAV_MAPPINGS,
+        bin_bounds=_get_real_bin_bounds(),
+    )
+
+    try:
+        with _MODEL_LOCK:
+            model, collator = _get_domain_model_and_collator(d_key)
+            device = next(model.parameters()).device
+            model_dtype = next(model.parameters()).dtype
+            device_type = "cuda" if "cuda" in str(device) else "cpu"
+            use_static_cond = bool(dom.get("use_static_cond", False))
+
+            sample, _ = _build_inference_sample(proc, evs_aug, collator.label_keys, use_static_cond, fup_day=active_fup)
+            batch_collated = collator.torch_call([sample] * n_mc)
+            input_dict = {
+                k: (v.to(device, dtype=model_dtype) if v.is_floating_point() else v.to(device))
+                for k, v in batch_collated["input_dict"].items()
+            }
+            attn_mask = batch_collated["attention_mask"].to(device)
+
+            drop_mods = [m for m in model.modules() if isinstance(m, nn.Dropout)]
+            if not drop_mods:
+                return None
+
+            seed = (int(ev_sig[:8], 16) ^ (int(active_fup) * 2654435761)) & 0x7FFFFFFF
+            rng_devices = [device] if device_type == "cuda" else []
+            with torch.random.fork_rng(devices=rng_devices):
+                torch.manual_seed(seed)
+                if device_type == "cuda":
+                    torch.cuda.manual_seed_all(seed)
+                for m in drop_mods:
+                    m.train()
+                try:
+                    with torch.no_grad():
+                        with _autocast_ctx(device_type, model_dtype):
+                            outputs = model(input_dict=input_dict, attention_mask=attn_mask, output_hidden_states=False)
+                            logits_mc = outputs.logits.detach().float().cpu().numpy()
+                finally:
+                    for m in drop_mods:
+                        m.eval()
+
+        _lru_put(_MC_LOGITS_CACHE, mc_key, logits_mc, maxsize=256)
+        return logits_mc
+    except Exception as exc:
+        print(f"[AIIDKIT] MC-Dropout uncertainty failed for '{d_key}': {exc}")
+        return None
+
+
 def _assemble_task_prediction_payload(
     *,
     dom: dict,
@@ -1531,6 +1611,7 @@ def _assemble_task_prediction_payload(
     active_fup: int,
     requested_horizon: int,
     attr_by_col: dict[int, np.ndarray] | None,
+    mc_logits_np: np.ndarray | None = None,
 ) -> dict:
     cols = dom["task_cols_map"][t_key]
     t_horizons = dom["task_horizons_map"][t_key]
@@ -1551,6 +1632,26 @@ def _assemble_task_prediction_payload(
 
     risk_scores = {f"{h}d": round(float(np.clip(event_scores[i], 0.01, 0.99)), 4) for i, h in enumerate(t_horizons)}
     calibrated_risks = {f"{h}d": round(float(np.clip(calibrated_probs[i], 1e-4, 0.99)), 4) for i, h in enumerate(t_horizons)}
+
+    # MC-Dropout 80% uncertainty intervals (10th-90th percentile, enclosing deterministic point estimate)
+    risk_score_intervals: dict[str, list[float]] = {}
+    calibrated_risk_intervals: dict[str, list[float]] = {}
+    risk_score_std: dict[str, float] = {}
+    if mc_logits_np is not None and mc_logits_np.ndim == 2 and mc_logits_np.shape[0] >= 4:
+        mc_cols = mc_logits_np[:, cols]
+        mc_scores = expit((mc_cols - cohort_median[None, :]) / cohort_std[None, :])
+        mc_cal = _apply_platt_matrix(mc_cols, cols, dom["platt_params_by_col"])
+        for i, h in enumerate(t_horizons):
+            hk = f"{h}d"
+            pt_s = risk_scores[hk]
+            pt_c = calibrated_risks[hk]
+            s_lo = float(np.clip(min(pt_s, np.percentile(mc_scores[:, i], 10)), 0.01, 0.99))
+            s_hi = float(np.clip(max(pt_s, np.percentile(mc_scores[:, i], 90)), 0.01, 0.99))
+            c_lo = float(np.clip(min(pt_c, np.percentile(mc_cal[:, i], 10)), 1e-4, 0.99))
+            c_hi = float(np.clip(max(pt_c, np.percentile(mc_cal[:, i], 90)), 1e-4, 0.99))
+            risk_score_intervals[hk] = [round(s_lo, 4), round(s_hi, 4)]
+            calibrated_risk_intervals[hk] = [round(c_lo, 4), round(c_hi, 4)]
+            risk_score_std[hk] = round(float(np.std(mc_scores[:, i])), 4)
 
     first_h_pts = t_cohort["horizons"].get(str(t_horizons[0]), {}).get("patients", [])
     if first_h_pts:
@@ -1620,9 +1721,14 @@ def _assemble_task_prediction_payload(
             "available_horizons": list(t_horizons),
             "risk_scores":        risk_scores,
             "calibrated_risks":   calibrated_risks,
+            "risk_score_intervals": risk_score_intervals,
+            "calibrated_risk_intervals": calibrated_risk_intervals,
+            "risk_score_std":     risk_score_std,
             "selected_horizon":   h,
             "risk_score":         selected_risk,
             "calibrated_risk":    selected_calibrated_risk,
+            "risk_score_interval": risk_score_intervals.get(f"{h}d"),
+            "calibrated_risk_interval": calibrated_risk_intervals.get(f"{h}d"),
             "risk_category":      assigned_cluster_name,
             "risk_color":         assigned_cluster_color,
             "percentile":         percentile,
@@ -1675,6 +1781,7 @@ def _real_predict_domain(
     active_task = selected_task if selected_task in valid_domain_tasks else valid_domain_tasks[0]
 
     active_ig = _compute_task_ig_attributions(d_key, stage_events, fup, active_task)
+    mc_logits_np = _compute_domain_mc_logits(d_key, stage_events, fup, n_mc=12)
 
     tasks_predictions = {}
     ev_sig = _events_signature(stage_events)
@@ -1693,6 +1800,7 @@ def _real_predict_domain(
             active_fup=fup,
             requested_horizon=horizon,
             attr_by_col=attr_map,
+            mc_logits_np=mc_logits_np,
         )
 
     return {
@@ -2282,6 +2390,115 @@ def _get_or_compute_prediction(
 
     _lru_put(_PREDICTION_CACHE, cache_key, res, maxsize=384)
     return res
+
+
+@bp.route("/api/predict_summary", methods=["POST"])
+def api_predict_summary():
+    """Fast all-outcomes risk summary across every specialist domain at a given FUP (no IG)."""
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"error": "Request body must be JSON"}), 400
+    events = data.get("events", [])
+    if not events:
+        return jsonify({"error": "No events provided"}), 400
+    try:
+        fup = int(data.get("fup", CONFIG.DEFAULT_FUP))
+    except (ValueError, TypeError):
+        return jsonify({"error": "fup must be an integer"}), 400
+    if fup not in CONFIG.AVAILABLE_FUPS:
+        fup = min(CONFIG.AVAILABLE_FUPS, key=lambda x: abs(x - fup))
+
+    sanitized = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        try:
+            d = float(ev.get("days_since_tpx", 0.0))
+        except (ValueError, TypeError):
+            d = 0.0
+        sanitized.append({
+            "entity": str(ev.get("entity", "")).strip(),
+            "attribute": str(ev.get("attribute", "")).strip(),
+            "value": str(ev.get("value", "")).strip(),
+            "days_since_tpx": d,
+        })
+    if not sanitized:
+        return jsonify({"error": "No valid events provided"}), 400
+
+    stage_events = _truncate_events_for_fup(
+        sorted(sanitized, key=lambda e: float(e.get("days_since_tpx", 0.0))),
+        fup,
+    )
+    sum_key = (_events_signature(stage_events), int(fup))
+    cached = _lru_get(_SUMMARY_CACHE, sum_key)
+    if cached is not None:
+        return jsonify(cached)
+
+    tasks_out = {}
+    if _USING_REAL_MODEL:
+        for d_key, dom in _DOMAINS.items():
+            try:
+                traj, _ = _compute_domain_trajectory_real(d_key, stage_events, [fup])
+                if not traj:
+                    continue
+                pt = traj[0]
+                ux, uy = pt["umap_x"], pt["umap_y"]
+                cohort = _ensure_cohort_for_domain_fup(d_key, fup)
+                for t_info in dom["tasks_meta"]:
+                    t_key = t_info["key"]
+                    t_hrzs = dom["task_horizons_map"][t_key]
+                    def_h = 90 if 90 in t_hrzs else (1800 if 1800 in t_hrzs else t_hrzs[-1])
+                    t_sc = pt["tasks"].get(t_key, {})
+                    r_scores = t_sc.get("risk_scores", {})
+                    c_risks = t_sc.get("calibrated_risks", {})
+                    sc = float(r_scores.get(f"{def_h}d", 0.5))
+                    cal = float(c_risks.get(f"{def_h}d", 0.0))
+                    # Nearest cohort cluster for consistent tier coloring
+                    t_cohort = cohort.get("tasks", {}).get(t_key, cohort)
+                    c_pts = t_cohort.get("horizons", {}).get(str(def_h), {}).get("patients", [])
+                    if c_pts:
+                        arr = np.array([[p["umap_x"], p["umap_y"]] for p in c_pts], dtype=np.float64)
+                        ni = int(np.argmin(np.sum((arr - np.array([ux, uy])) ** 2, axis=1)))
+                        tier_name = c_pts[ni].get("cluster_name", "Medium risk")
+                        cluster_id = int(c_pts[ni].get("cluster", 2))
+                    else:
+                        cluster_id = 0 if sc >= 0.66 else (1 if sc <= 0.33 else 2)
+                        tier_name = "High risk" if cluster_id == 0 else ("Low risk" if cluster_id == 1 else "Medium risk")
+                    tasks_out[t_key] = {
+                        "domain": d_key,
+                        "label": t_info["label"],
+                        "default_horizon": def_h,
+                        "risk_score": round(sc, 4),
+                        "calibrated_risk": round(cal, 4),
+                        "risk_scores": r_scores,
+                        "calibrated_risks": c_risks,
+                        "risk_category": tier_name,
+                        "cluster": cluster_id,
+                    }
+            except Exception as exc:
+                print(f"[AIIDKIT] Summary scoring failed for domain '{d_key}': {exc}")
+    else:
+        cohort = _get_mock_cohort(fup)
+        for t_info in CONFIG.AVAILABLE_TASKS:
+            t_key = t_info["key"]
+            t_hrzs = _TASK_HORIZONS.get(t_key, CONFIG.AVAILABLE_HORIZONS)
+            def_h = 90 if 90 in t_hrzs else t_hrzs[-1]
+            mp = mock_predict(stage_events, def_h, cohort, selected_task=t_key, fup=fup, trajectory_fups=[fup])
+            tasks_out[t_key] = {
+                "domain": _TASK_TO_DOMAIN.get(t_key, "infections"),
+                "label": t_info["label"],
+                "default_horizon": def_h,
+                "risk_score": mp["risk_score"],
+                "calibrated_risk": mp["calibrated_risk"],
+                "risk_scores": mp["risk_scores"],
+                "calibrated_risks": mp["calibrated_risks"],
+                "risk_category": mp["risk_category"],
+                "cluster": mp["cluster"],
+            }
+
+    payload = {"fup": fup, "tasks": tasks_out}
+    _lru_put(_SUMMARY_CACHE, sum_key, payload, maxsize=256)
+    return jsonify(payload)
 
 
 @bp.route("/api/predict", methods=["POST"])

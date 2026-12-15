@@ -925,6 +925,28 @@ window.AIIDKIT_CHARTS = (() => {
 
         ctx.save();
 
+        // 0. Draw MC-Dropout 80% uncertainty shading band around the patient's risk score
+        if (Array.isArray(opt.riskInterval) && opt.riskInterval.length === 2) {
+          const [sLo, sHi] = opt.riskInterval;
+          if (typeof sLo === 'number' && typeof sHi === 'number' && sHi > sLo) {
+            const xLo = scales.x.left + Math.max(0, Math.min(1, sLo)) * (scales.x.right - scales.x.left);
+            const xHi = scales.x.left + Math.max(0, Math.min(1, sHi)) * (scales.x.right - scales.x.left);
+            const bandW = Math.max(4, xHi - xLo);
+            ctx.fillStyle = bgCol;
+            ctx.fillRect(xLo, yTop, bandW, yBot - yTop);
+            ctx.beginPath();
+            ctx.moveTo(xLo, yTop);
+            ctx.lineTo(xLo, yBot);
+            ctx.moveTo(xLo + bandW, yTop);
+            ctx.lineTo(xLo + bandW, yBot);
+            ctx.strokeStyle = borderCol;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2, 3]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
+
         // 1. Draw the vertical dashed line
         ctx.beginPath();
         ctx.moveTo(xPx, yTop);
@@ -1022,9 +1044,13 @@ window.AIIDKIT_CHARTS = (() => {
     });
   }
 
-  function updateHistogramWithPatient(riskScore, riskCategory = '') {
+  function updateHistogramWithPatient(riskScore, riskCategory = '', riskInterval = null) {
     if (!_histChart) return;
-    _histChart.options.plugins.histLine = { riskScore: riskScore, riskCategory: riskCategory || '' };
+    _histChart.options.plugins.histLine = {
+      riskScore: riskScore,
+      riskCategory: riskCategory || '',
+      riskInterval: Array.isArray(riskInterval) && riskInterval.length === 2 ? riskInterval : null,
+    };
     _histChart.update('none');
   }
 

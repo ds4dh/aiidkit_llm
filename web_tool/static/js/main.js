@@ -45,6 +45,7 @@ window.AIIDKIT = (() => {
     cohortsByDomain:         {},   // { [domain]: { [fup]: cohortObj } }
     predictionsByDomain:     {},   // { [domain]: { [fup]: predObj } }
     trajectoriesByDomain:    {},   // { [domain]: trajectoryArray }
+    summaryByFup:            {},   // { [fup]: { fup, tasks: { [task]: summary } } }
     renderedUmapDomain:      null,
     fupSteps:                [],
     maxFup:                  0,
@@ -285,6 +286,146 @@ window.AIIDKIT = (() => {
     });
   }
 
+  async function fetchRiskSummary(events, fup) {
+    if (!events?.length) return null;
+    if (state.summaryByFup[fup]) return state.summaryByFup[fup];
+    try {
+      const res = await _fetch(_URLS.predictSummary || 'api/predict_summary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ events, fup }),
+      });
+      state.summaryByFup[fup] = res;
+      return res;
+    } catch (err) {
+      console.warn('[AIIDKIT] Risk summary fetch failed:', err);
+      return null;
+    }
+  }
+
+  const _PRIMARY_OUTCOME_SPECS = [
+    {
+      key: 'infection_bacteria',
+      label: 'Bacteria',
+      icon: '<svg class="risk-tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="9" width="16" height="6" rx="3" transform="rotate(-25 12 12)"/><circle cx="9.5" cy="12.8" r="0.8" fill="currentColor"/><circle cx="14.2" cy="11.2" r="0.8" fill="currentColor"/></svg>',
+    },
+    {
+      key: 'infection_virus',
+      label: 'Virus',
+      icon: '<svg class="risk-tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>',
+    },
+    {
+      key: 'infection_fungi',
+      label: 'Fungi',
+      icon: '<svg class="risk-tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V11"/><path d="M5 11a7 7 0 0 1 14 0H5z"/><circle cx="9.5" cy="7.5" r="0.7" fill="currentColor"/><circle cx="14" cy="8.5" r="0.7" fill="currentColor"/></svg>',
+    },
+    {
+      key: 'graft_loss',
+      label: 'Graft loss',
+      icon: '<svg class="risk-tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 4.5c-2.5 0-4.2 1.8-4.5 4-.3 1.8.8 2.8.8 3.5s-1.1 1.7-.8 3.5c.3 2.2 2 4 4.5 4 3 0 5-2.6 5-7.5s-2-7.5-5-7.5z"/><path d="M11 10.5H7.5a2 2 0 0 0-2 2V19"/></svg>',
+    },
+    {
+      key: 'death',
+      label: 'Mortality',
+      icon: '<svg class="risk-tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg>',
+    },
+  ];
+
+  const _PATHOGEN_SUB_SPECS = [
+    { key: 'infection_grp_enterobacterales', label: 'Enterobact.' },
+    { key: 'infection_grp_gram_positive',    label: 'Gram+' },
+    { key: 'infection_grp_gn_nonfermenters', label: 'GN non-ferm.' },
+    { key: 'infection_grp_clostridium',      label: 'C. diff' },
+    { key: 'infection_grp_herpes_viruses',   label: 'Herpes' },
+    { key: 'infection_grp_cmv',              label: 'CMV' },
+    { key: 'infection_grp_bkpyv',            label: 'BKPyV' },
+    { key: 'infection_grp_candida',          label: 'Candida' },
+  ];
+
+  function _formatShortProb(cal) {
+    if (cal == null || isNaN(cal)) return '—';
+    const pct = cal * 100;
+    if (pct < 0.1) return '<0.1%';
+    if (pct < 1) return `${pct.toFixed(1)}%`;
+    return `${Math.round(pct)}%`;
+  }
+
+  function renderRiskSummaryStrip() {
+    const primWrap = document.getElementById('risk-summary-primary');
+    const pathWrap = document.getElementById('risk-summary-pathogens');
+    if (!primWrap || !pathWrap) return;
+
+    const sumTasks = state.summaryByFup[state.selectedFup]?.tasks || {};
+    const availKeys = new Set((state.config?.available_tasks || []).map(t => t.key));
+
+    const getTaskSnap = (tKey) => {
+      if (sumTasks[tKey]) return sumTasks[tKey];
+      const dom = _getTaskDomain(tKey);
+      const domPred = state.predictionsByDomain[dom]?.[state.selectedFup]?.tasks?.[tKey];
+      if (!domPred) return null;
+      return {
+        risk_score: domPred.risk_score,
+        calibrated_risk: domPred.calibrated_risk,
+        risk_category: domPred.risk_category,
+        default_horizon: domPred.selected_horizon,
+      };
+    };
+
+    primWrap.innerHTML = '';
+    _PRIMARY_OUTCOME_SPECS.forEach(spec => {
+      if (availKeys.size && !availKeys.has(spec.key)) return;
+      const snap = getTaskSnap(spec.key);
+      const tier = snap ? _tierClass(snap.risk_category, snap.risk_score) : '';
+      const isAct = state.selectedTask === spec.key;
+      const probStr = snap ? _formatShortProb(snap.calibrated_risk) : '…';
+      const scoreStr = snap && snap.risk_score != null ? `${Math.round(snap.risk_score * 100)}/100` : '';
+      const hShort = snap?.default_horizon ? _formatHorizonShortLabel(snap.default_horizon, state.config) : '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.role = 'tab';
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      btn.className = `risk-tile${tier ? ` ${tier}` : ''}${isAct ? ' active' : ''}`;
+      btn.title = `${spec.label}${hShort ? ` (${hShort})` : ''}${snap ? ` · ${probStr} (${scoreStr}, ${snap.risk_category})` : ''}`;
+      btn.innerHTML = `
+        <span class="risk-tile-left">${spec.icon}<span class="risk-tile-name">${_escHtml(spec.label)}</span></span>
+        <span class="risk-tile-metrics">
+          <span class="risk-tile-prob">${probStr}</span>
+          ${scoreStr ? `<span class="risk-tile-score">${scoreStr}</span>` : ''}
+        </span>
+      `;
+      btn.addEventListener('click', () => setSelectedTask(spec.key));
+      primWrap.appendChild(btn);
+    });
+
+    pathWrap.innerHTML = '';
+    let pathCount = 0;
+    _PATHOGEN_SUB_SPECS.forEach(spec => {
+      if (availKeys.size && !availKeys.has(spec.key)) return;
+      pathCount += 1;
+      const snap = getTaskSnap(spec.key);
+      const tier = snap ? _tierClass(snap.risk_category, snap.risk_score) : '';
+      const isAct = state.selectedTask === spec.key;
+      const probStr = snap ? _formatShortProb(snap.calibrated_risk) : '…';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.role = 'tab';
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      btn.className = `risk-pathogen-pill${tier ? ` ${tier}` : ''}${isAct ? ' active' : ''}`;
+      btn.title = `${spec.label}${snap ? ` · ${probStr} (${Math.round((snap.risk_score || 0) * 100)}/100, ${snap.risk_category})` : ''}`;
+      btn.innerHTML = `
+        <span class="risk-pathogen-left"><span class="risk-pathogen-dot"></span><span class="risk-pathogen-name">${_escHtml(spec.label)}</span></span>
+        <span class="risk-pathogen-prob">${probStr}</span>
+      `;
+      btn.addEventListener('click', () => setSelectedTask(spec.key));
+      pathWrap.appendChild(btn);
+    });
+
+    const pToggle = document.getElementById('risk-summary-pathogens-toggle');
+    if (pToggle) {
+      pToggle.style.display = pathCount ? '' : 'none';
+    }
+  }
+
   // ================================================================
   // LOADING OVERLAY & TOASTS
   // ================================================================
@@ -413,7 +554,7 @@ window.AIIDKIT = (() => {
                 state.showTrajectory,
                 (clickedFup) => setSelectedFup(clickedFup)
               );
-              C.updateHistogramWithPatient(activePred.risk_score, activePred.risk_category);
+              C.updateHistogramWithPatient(activePred.risk_score, activePred.risk_category, activePred.risk_score_interval);
               C.highlightCluster(activePred.cluster);
               const tlCtx = _getUnifiedTimelineContext();
               if (tlCtx && tlCtx.fullEvents.length) {
@@ -507,7 +648,7 @@ window.AIIDKIT = (() => {
     }
   }
 
-  function updateRiskScoreCards(riskScores, calibratedRisks, horizon) {
+  function updateRiskScoreCards(riskScores, calibratedRisks, horizon, riskIntervals = null, calIntervals = null) {
     const horizons = _getAvailableHorizons(state.selectedTask);
     if (!document.getElementById(`horizon-card-${horizons[0]}`) ||
         document.querySelectorAll('#risk-horizons-container .risk-horizon-item').length !== horizons.length) {
@@ -517,14 +658,30 @@ window.AIIDKIT = (() => {
       const card = document.getElementById(`horizon-card-${h}`);
       const el = document.getElementById(`risk-${h}d`);
       if (!el) return;
-      const score = riskScores?.[`${h}d`];
-      const risk = calibratedRisks?.[`${h}d`];
+      const hk = `${h}d`;
+      const score = riskScores?.[hk];
+      const risk = calibratedRisks?.[hk];
+      const sInt = riskIntervals?.[hk];
+      const cInt = calIntervals?.[hk];
 
       if (score != null) {
-        let htmlVal = `<span class="horizon-score-val">${Math.round(score * 100)}/100</span>`;
+        let scoreCiHtml = '';
+        if (Array.isArray(sInt) && sInt.length === 2) {
+          const halfW = Math.round(((sInt[1] - sInt[0]) * 100) / 2);
+          if (halfW >= 1) {
+            scoreCiHtml = `<span class="horizon-ci-range" title="80% MC-Dropout uncertainty interval">±${halfW}</span>`;
+          }
+        }
+        let htmlVal = `<span class="horizon-score-val">${Math.round(score * 100)}/100${scoreCiHtml}</span>`;
         if (risk != null) {
           const pctStr = risk < 0.01 ? '<1%' : `${Math.round(risk * 100)}%`;
-          htmlVal += `<span class="horizon-risk-pct">Prob: ${pctStr}</span>`;
+          let probCi = '';
+          if (Array.isArray(cInt) && cInt.length === 2) {
+            const loP = Math.round(cInt[0] * 100);
+            const hiP = Math.round(cInt[1] * 100);
+            if (hiP > loP) probCi = ` (${loP}–${hiP}%)`;
+          }
+          htmlVal += `<span class="horizon-risk-pct">Prob: ${pctStr}${probCi}</span>`;
         }
         el.innerHTML = htmlVal;
       } else {
@@ -886,6 +1043,11 @@ window.AIIDKIT = (() => {
 
     applyActiveTaskAndHorizon(true);
     _ensureDomainAndTaskPredictionIfNeeded();
+    if (state.currentPatientRawEvents?.length && !state.summaryByFup[reqFup]) {
+      fetchRiskSummary(state.currentPatientRawEvents, reqFup).then(() => {
+        if (state.selectedFup === reqFup) renderRiskSummaryStrip();
+      });
+    }
   }
 
   function applyActiveTaskAndHorizon(smoothUmap = true) {
@@ -896,14 +1058,30 @@ window.AIIDKIT = (() => {
     const C = window.AIIDKIT_CHARTS;
 
     _updateFupLabelsAndBadges();
+    renderRiskSummaryStrip();
 
     if (activePred) {
       updateRiskBadge(activePred.risk_category);
-      updateRiskScoreCards(activePred.risk_scores, activePred.calibrated_risks, state.selectedHorizon);
+      updateRiskScoreCards(
+        activePred.risk_scores,
+        activePred.calibrated_risks,
+        state.selectedHorizon,
+        activePred.risk_score_intervals,
+        activePred.calibrated_risk_intervals
+      );
       C?.highlightCluster?.(activePred.cluster);
       renderTimeline(activePred.events_with_scores || []);
       const narr = document.getElementById('narrative-text');
-      if (narr) narr.textContent = activePred.narrative || '\u2014';
+      if (narr) {
+        let txt = activePred.narrative || '\u2014';
+        const cInt = activePred.calibrated_risk_interval;
+        if (Array.isArray(cInt) && cInt.length === 2 && cInt[1] > cInt[0] && txt !== '\u2014') {
+          const loStr = (cInt[0] * 100).toFixed(1);
+          const hiStr = (cInt[1] * 100).toFixed(1);
+          txt = txt.replace(/\)\s*,/, `, 80% CI: ${loStr}\u2013${hiStr}%),`);
+        }
+        narr.textContent = txt;
+      }
     } else {
       updateRiskScoreCards(null, null, state.selectedHorizon);
     }
@@ -930,7 +1108,7 @@ window.AIIDKIT = (() => {
       const allHDists = _getAllCohortDistributionsForTask(state.selectedTask);
       C.updateHistogramData(activeCohort.risk_distribution, state.selectedTask, allHDists);
       if (activePred) {
-        C.updateHistogramWithPatient(activePred.risk_score, activePred.risk_category);
+        C.updateHistogramWithPatient(activePred.risk_score, activePred.risk_category, activePred.risk_score_interval);
       }
       C.updateClusterProfiles(activeCohort.cluster_profiles);
       if (activePred) {
@@ -987,6 +1165,7 @@ window.AIIDKIT = (() => {
     state.selectedFup = autoFup;
     state.predictionsByDomain = { [activeDom]: {} };
     state.trajectoriesByDomain = {};
+    state.summaryByFup = {};
 
     const wasAlreadyLoading = !document.getElementById('loading-overlay')?.classList.contains('hidden');
     if (!wasAlreadyLoading) showLoading('Analysing patient…');
@@ -995,6 +1174,7 @@ window.AIIDKIT = (() => {
       const [, result] = await Promise.all([
         fetchCohort(autoFup, activeDom),
         submitPrediction(events, state.selectedHorizon, autoFup, state.selectedTask, autoFup, false),
+        fetchRiskSummary(events, autoFup),
       ]);
       if (state.bgFetchToken !== currentToken) {
         return;
@@ -1090,6 +1270,15 @@ window.AIIDKIT = (() => {
     });
 
     document.getElementById('header-brand')?.addEventListener('click', () => switchAppView('dashboard'));
+    document.getElementById('risk-summary-pathogens-toggle')?.addEventListener('click', (ev) => {
+      const btn = ev.currentTarget;
+      const list = document.getElementById('risk-summary-pathogens');
+      if (!list) return;
+      const isOpen = list.classList.toggle('open');
+      btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      const caret = btn.querySelector('.toggle-caret');
+      if (caret) caret.textContent = isOpen ? '▴' : '▾';
+    });
     document.getElementById('header-new-patient-btn')?.addEventListener('click', () => switchAppView('dashboard'));
     document.getElementById('reset-analysis-btn')?.addEventListener('click', resetAnalysis);
 

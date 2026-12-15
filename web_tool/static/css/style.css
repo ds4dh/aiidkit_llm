@@ -2687,3 +2687,237 @@ html[data-theme="dark"] .toggle-btn.active {
     font-size: 0.70rem;
   }
 }
+
+/* ============================================================================
+   ALL-OUTCOMES COMPACT RISK SUMMARY STRIP & UNCERTAINTY CI READOUTS
+============================================================================ */
+.horizon-ci-range {
+  font-size: 0.60rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.risk-summary-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 8px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.risk-summary-primary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+
+.risk-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-sans);
+  cursor: pointer;
+  min-width: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.risk-tile:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.risk-tile.tier-high { border-left-color: var(--risk-high); }
+.risk-tile.tier-med  { border-left-color: var(--risk-mod); }
+.risk-tile.tier-low  { border-left-color: var(--risk-low); }
+
+.risk-tile.active {
+  background: var(--active-patient-bg, rgba(37, 99, 235, 0.10));
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.risk-tile-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.risk-tile-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.risk-tile.active .risk-tile-icon {
+  color: var(--accent);
+}
+
+.risk-tile-name {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.risk-tile-metrics {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.risk-tile-prob {
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.risk-tile.tier-high .risk-tile-prob { color: var(--risk-high); }
+.risk-tile.tier-med  .risk-tile-prob { color: var(--risk-mod); }
+.risk-tile.tier-low  .risk-tile-prob { color: var(--risk-low); }
+
+.risk-tile-score {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* Specific pathogen micro-strip (Row 2) */
+.risk-summary-pathogens-wrap {
+  width: 100%;
+}
+
+.risk-pathogens-mobile-toggle {
+  display: none;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.risk-summary-pathogens {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+}
+
+.risk-pathogen-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 3px 7px;
+  background: var(--bg-mid);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.66rem;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 0;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.risk-pathogen-pill:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.risk-pathogen-pill.active {
+  background: var(--active-patient-bg, rgba(37, 99, 235, 0.10));
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.risk-pathogen-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.risk-pathogen-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--border-strong);
+}
+
+.risk-pathogen-pill.tier-high .risk-pathogen-dot { background: var(--risk-high); }
+.risk-pathogen-pill.tier-med  .risk-pathogen-dot { background: var(--risk-mod); }
+.risk-pathogen-pill.tier-low  .risk-pathogen-dot { background: var(--risk-low); }
+
+.risk-pathogen-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.risk-pathogen-prob {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+@media (max-width: 1080px) {
+  .risk-summary-pathogens {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .risk-summary-primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .risk-summary-primary .risk-tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .risk-tile {
+    padding: 4px 8px;
+  }
+  .risk-tile-score {
+    display: none;
+  }
+  .risk-pathogens-mobile-toggle {
+    display: flex;
+  }
+  .risk-summary-pathogens {
+    display: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 5px;
+  }
+  .risk-summary-pathogens.open {
+    display: grid;
+  }
+}
