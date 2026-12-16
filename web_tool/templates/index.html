@@ -17,7 +17,7 @@
   <!-- D3.js v7 -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='8.6') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='8.7') }}" />
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
 </head>
 <body>
@@ -203,6 +203,7 @@
         <div class="fup-slider-top">
           <div class="fup-bar-horizon-group">
             <h3 class="panel-title">Horizon</h3>
+            <span class="panel-help-btn" tabindex="0" data-tooltip="Prediction window ahead of the selected follow-up stage (e.g., 30, 60, or 90 days for infections; 1, 2, or 5 years for graft survival and mortality). Switching horizon updates the risk score, calibrated probability, cohort distribution, and observed-event markers.">?</span>
             <div id="topbar-horizon-pills" class="topbar-horizon-pills" role="group" aria-label="Prediction horizon"></div>
           </div>
           <span class="fup-bar-divider" aria-hidden="true"></span>

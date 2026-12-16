@@ -574,10 +574,12 @@ html[data-theme="dark"] .logo-accent-teal { color: #34D399; }
   }
 }
 .panel-header .panel-help-btn,
-.fup-slider-title-group .panel-help-btn {
+.fup-slider-title-group .panel-help-btn,
+.fup-bar-horizon-group .panel-help-btn {
   position: static;
 }
-.fup-slider-title-group {
+.fup-slider-title-group,
+.fup-bar-horizon-group {
   position: relative;
 }
 .panel-help-btn[data-tooltip].tooltip-open::after {
